@@ -1247,10 +1247,12 @@ function comboScore(
   const science = settings.pairingMode === "science";
   // 热量贴合封顶计分：211 正常份量凑不满高热量预算时，不让热量
   // 偏差把轮换/复用信号全部淹没（克数不放大凑热量）。
-  let score = Math.min(Math.abs(totals.kcal - target) / target, 0.5) * 0.55;
+  let score = Math.min(Math.abs(totals.kcal - target) / target, 0.75) * 0.85;
   if (mealType !== "snack") {
     const floor = proteinFloor(target, mealType);
     if (totals.protein < floor) score += ((floor - totals.protein) / floor) * 1.2;
+    // 蛋白叠过量（千张+火腿+补虾仁这类）也不科学，超下限 1.6 倍扣分。
+    if (totals.protein > floor * 1.6) score += ((totals.protein - floor * 1.6) / floor) * 0.5;
     const fiberTarget = mealType === "breakfast" ? 6 : 8;
     if (totals.fiber < fiberTarget) {
       score += ((fiberTarget - totals.fiber) / fiberTarget) * (science ? 0.5 : 0.35);
@@ -3783,6 +3785,14 @@ function normalizePortionGrams(
     } else if (r.food.category === "坚果") {
       grams[i] = Math.min(grams[i] ?? 0, 25);
     }
+    // 干货/小份配菜封顶：虾米虾皮紫菜银耳这类按小份，不补成主荤。
+    const SMALL_CAPS: [string, number][] = [
+      ["虾米", 25], ["虾皮", 25], ["紫菜", 20], ["银耳", 30],
+      ["火腿", 60], ["香肠", 60], ["腊", 60], ["白芝麻", 15],
+      ["枸杞", 20], ["柠檬", 80],
+    ];
+    const small = SMALL_CAPS.find(([key]) => r.food.name.includes(key));
+    if (small) grams[i] = Math.min(grams[i] ?? 0, small[1]);
   });
   if (fillToCap && (mealType === "lunch" || mealType === "dinner")) {
     const target = mealBudget(settings, mealType);
@@ -3814,7 +3824,9 @@ function normalizePortionGrams(
       );
     const fillMeat = () =>
       fillGroup(
-        (r) => isMeatProtein(r.food.name),
+        (r) =>
+          isMeatProtein(r.food.name) &&
+          !/虾米|虾皮|火腿|香肠|腊/.test(r.food.name),
         () => (mealType === "dinner" ? 110 : 150),
         mealType === "dinner" ? 110 : 150,
       );
@@ -3827,6 +3839,14 @@ function normalizePortionGrams(
       fillMeat();
     }
   }
+  // 蛋白类食材总量封顶（肉+蛋+豆制品合计，奶饮豆浆不计）：成品菜
+  // 已有千张/豆腐/鸡蛋时补的肉不再整份叠上去，211 蛋白只占四分之一。
+  capGroup(
+    (r) =>
+      r.food.category === "蛋白质" &&
+      !/豆浆|牛奶|酸奶|燕麦奶|椰子水|拿铁|奶酪|蛋白粉/.test(r.food.name),
+    mealType === "lunch" ? 220 : mealType === "dinner" ? 180 : 160,
+  );
   return grams.map((g) => Math.max(5, Math.round(g / 5) * 5));
 }
 
