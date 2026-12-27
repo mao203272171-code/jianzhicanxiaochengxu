@@ -40,7 +40,6 @@ const PREF_LABEL: Record<FoodPref, string> = {
   dislike: "不爱吃",
   unavailable: "买不到",
 };
-const COMBO_SOURCES = ["全网学习", "食谱收藏", "科学搭配", "日常食谱", "懒人食谱", "万能公式", "七天不重样", "一周便当", "自创"];
 
 const MEAL_LABEL: Record<MealType, string> = {
   breakfast: "早餐",
@@ -422,6 +421,8 @@ function mealPairingText(
 ): string {
   if (meal.comboName) {
     const combo = combos.find((c) => c.name === meal.comboName && c.mealType === meal.mealType);
+    // 客户自己上传的显示他起的原菜名，不改名拼配。
+    if (combo && !combo.isPreset) return combo.name;
     if (combo) return comboPairingLabel(combo, recipes);
     return meal.comboName;
   }
@@ -1205,6 +1206,10 @@ function Icon({ name, size = 20, strokeWidth = 1.6 }: { name: string; size?: num
       return (<svg {...common}><path d="m14.8 5.2 4 4L9 19l-4.6 1.1L5.5 15.5Z" /><path d="m13.4 6.6 4 4" /></svg>);
     case "mic":
       return (<svg {...common}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>);
+    case "check":
+      return (<svg {...common}><path d="m4.5 12.5 5 5L19.5 7" /></svg>);
+    case "download":
+      return (<svg {...common}><path d="M12 4v10.5M8.2 11.2 12 15l3.8-3.8" /><path d="M4.5 17.5v1.2A1.8 1.8 0 0 0 6.3 20.5h11.4a1.8 1.8 0 0 0 1.8-1.8v-1.2" /></svg>);
     case "share":
       return (<svg {...common}><path d="M12 15V3.5M8.2 6.8 12 3l3.8 3.8" /><path d="M6.5 10.5H5a1.8 1.8 0 0 0-1.8 1.8v6.4A1.8 1.8 0 0 0 5 20.5h14a1.8 1.8 0 0 0 1.8-1.8v-6.4a1.8 1.8 0 0 0-1.8-1.8h-1.5" /></svg>);
     default:
@@ -3057,6 +3062,25 @@ export function App() {
     },
     onError,
   });
+  const importSystem = useMutation({
+    mutationFn: (args: { recipes: boolean; combos: boolean }) =>
+      api.importSystemContent({ ...args, date: info.date, weekdayIndex: info.weekdayIndex }),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
+      if (r.ok) setShowImportSheet(false);
+    },
+    onError,
+  });
+  const importCombos = useMutation({
+    mutationFn: (combos: { name: string; source: string; mealType: MealType; items: ComboItem[] }[]) =>
+      api.importCombos({ combos }),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
+    },
+    onError,
+  });
   const applyCombo = useMutation({
     mutationFn: (args: { id: number; target: "today" | "week" }) =>
       api.applyCombo({ ...args, dayIndex: comboDay, date: info.date, weekdayIndex: info.weekdayIndex }),
@@ -3146,11 +3170,14 @@ export function App() {
   const runDraw = async (mealType: MealType, lockedIds: number[]) => {
     setRolling(true);
     const pool = (state.data?.combos ?? []).filter((c) => c.mealType === mealType);
+    const recipePool = (state.data?.recipes ?? []).filter((r) => r.mealType === mealType);
     const timer = window.setInterval(() => {
       setRollNames(
         Array.from({ length: 3 }, () => {
           const c = pool[Math.floor(Math.random() * pool.length)];
-          return c ? mealPairingText({ mealType, comboName: c.name, items: [] }, state.data?.combos ?? [], state.data?.recipes ?? []) : "…";
+          if (c) return mealPairingText({ mealType, comboName: c.name, items: [] }, state.data?.combos ?? [], state.data?.recipes ?? []);
+          const r = recipePool[Math.floor(Math.random() * recipePool.length)];
+          return r ? r.name : "…";
         }),
       );
     }, 90);
@@ -3222,13 +3249,14 @@ export function App() {
   const [libView, setLibView] = useState<"foods" | "recipes" | "combos" | "fridge">(() => {
     try {
       const saved = window.localStorage.getItem("app-lib-view");
-      return saved === "combos" || saved === "recipes" || saved === "fridge" ? saved : "foods";
+      return saved === "combos" || saved === "recipes" ? "combos" : saved === "fridge" ? saved : "foods";
     } catch {
       return "foods";
     }
   });
   const [recipeDetailId, setRecipeDetailId] = useState<string | null>(null);
   const [systemSheet, setSystemSheet] = useState<"recipes" | "combos" | null>(null);
+  const [showImportSheet, setShowImportSheet] = useState(false);
   const [foodDetailId, setFoodDetailId] = useState<number | null>(null);
   const [expandedCombo, setExpandedCombo] = useState(-1);
   const [comboDay, setComboDay] = useState(info.weekdayIndex);
@@ -3422,8 +3450,55 @@ export function App() {
   const proteinDays = weekDays.filter((d) => d.protein >= macroTargets.protein * 0.9).length;
   const combos = data.combos;
   const recipes = data.recipes;
+  const systemImport = data.systemImport;
+  // 客户自己添加的午/晚餐套餐同时是「我的食谱」：食谱页能看到，
+  // 生成/冰箱本来就按套餐联动。系统食谱同名时不重复列。
+  const customRecipes = combos
+    .filter(
+      (c) =>
+        !c.isPreset &&
+        (c.mealType === "lunch" || c.mealType === "dinner") &&
+        !recipes.some((r) => r.name === c.name && r.mealType === c.mealType),
+    )
+    .map((c) => syntheticRecipe(c, foods));
+  const openCustomAdd = () => {
+    setShowImportSheet(false);
+    setEditingCombo(null);
+    setShowComboSheet(true);
+  };
   const removedRecipes = data.removedRecipes;
   const removedCombos = data.removedCombos;
+  // 套餐为空（没上传、系统套餐未导入或已全部删除）时，今日/一周/
+  // 抽一顿不显示系统内容和食材拼凑，只引导上传或导入；已有餐单
+  // 数据保留，套餐回来后按套餐重新安排。
+  const poolEmpty = combos.length === 0;
+  const emptyGuide = (
+    <EmptyState
+      icon="cloche"
+      title="还没有套餐"
+      sub="上传你喜欢的减脂餐，或导入系统套餐，今日、一周和抽一顿才会从里面随机组合。"
+      actionLabel="上传我的减脂餐"
+      onAction={openCustomAdd}
+      secondaryLabel={
+        !systemImport.combos
+          ? "导入系统套餐"
+          : removedCombos.length > 0
+            ? "恢复系统套餐"
+            : undefined
+      }
+      onSecondary={
+        !systemImport.combos
+          ? () => setShowImportSheet(true)
+          : removedCombos.length > 0
+            ? () => {
+                setLibView("combos");
+                setTab("library");
+                setSystemSheet("combos");
+              }
+            : undefined
+      }
+    />
+  );
   const fridgeNames = fridgeDraft ?? data.fridge;
   const changeFridge = (names: string[]) => {
     setFridgeDraft(names);
@@ -3790,6 +3865,7 @@ export function App() {
               title="减脂餐"
               sub={dateLabelOf(selectedDate)}
             />
+            {poolEmpty ? emptyGuide : (<>
 
             <section className="glass rounded-[22px] px-[4px] py-[6px] [@media(max-height:820px)]:py-[3px]" aria-label="选择日期">
               <div className="flex items-center">
@@ -4007,7 +4083,7 @@ export function App() {
                 />
               )}
             </section>
-
+            </>)}
           </div>
         )}
 
@@ -4016,8 +4092,15 @@ export function App() {
             <PageHeader
               compact
               title="一周计划"
-              sub="按你的条件随机生成"
+              sub={
+                combos.some((c) => !c.isPreset)
+                  ? `从你上传的 ${combos.filter((c) => !c.isPreset).length} 套里随机组合`
+                  : systemImport.combos || systemImport.recipes
+                    ? "按你的条件随机生成"
+                    : "先按食材科学搭配，也可上传你喜欢的"
+              }
             />
+            {poolEmpty ? emptyGuide : (<>
             <div>
             <section className="glass overflow-hidden rounded-[28px]" aria-label="生成条件">
               <button
@@ -4274,18 +4357,21 @@ export function App() {
                 </Collapse>
               </section>
             )}
+            </>)}
           </div>
         )}
 
         {tab === "library" && (
           <div className="rise-in space-y-[16px]">
             <PageHeader
-              title={libView === "recipes" ? "食谱专区" : libView === "combos" ? "我的套餐" : libView === "fridge" ? "冰箱有什么" : "食物库"}
+              title={libView === "recipes" || libView === "combos" ? "食物库" : libView === "fridge" ? "冰箱有什么" : "食物库"}
               sub={
                 libView === "recipes"
-                  ? "午餐 · 晚餐食材搭配 · 成品菜实拍图，买菜自动拆食材"
+                  ? systemImport.recipes
+                    ? "午餐 · 晚餐食材搭配 · 成品菜实拍图，买菜自动拆食材"
+                    : "你的食谱和套餐，只按你的来"
                   : libView === "combos"
-                    ? "一顿吃什么，一眼看清"
+                    ? "一顿就是一套 · 上传喜欢的，每周随机组合"
                     : libView === "fridge"
                       ? "说一句就行，我来推荐能做的菜"
                       : `${foods.length} 种 · 已启用 ${enabledCount}`
@@ -4297,23 +4383,35 @@ export function App() {
               }
             />
             <Segmented
-              ariaLabel="食材、食谱、我的套餐或冰箱推荐"
+              ariaLabel="食材、我的套餐或冰箱推荐"
               value={libView}
               onChange={setLibView}
               options={[
                 { value: "foods", label: "食材" },
-                { value: "recipes", label: "食谱" },
                 { value: "combos", label: "我的套餐" },
                 { value: "fridge", label: "冰箱" },
               ]}
             />
             {libView === "recipes" ? (
-              <RecipeList
-                recipes={recipes}
-                removedCount={removedRecipes.length}
-                onOpen={(recipe) => setRecipeDetailId(recipe.id)}
-                onManageSystem={() => setSystemSheet("recipes")}
-              />
+              <div className="space-y-[16px]">
+                {!systemImport.recipes && (
+                  <SystemOffCard
+                    kind="recipes"
+                    systemImport={systemImport}
+                    hasCustom={customRecipes.length > 0}
+                    onImport={() => setShowImportSheet(true)}
+                    onCustomAdd={openCustomAdd}
+                  />
+                )}
+                <RecipeList
+                  recipes={recipes}
+                  customRecipes={customRecipes}
+                  systemImported={systemImport.recipes}
+                  removedCount={removedRecipes.length}
+                  onOpen={(recipe) => setRecipeDetailId(recipe.id)}
+                  onManageSystem={() => setSystemSheet("recipes")}
+                />
+              </div>
             ) : libView === "fridge" ? (
               <FridgeView
                 foods={foods}
@@ -4330,9 +4428,27 @@ export function App() {
                 applyBusy={applyCombo.isPending}
               />
             ) : libView === "combos" ? (
-              <ComboList
+              <div className="space-y-[16px]">
+                <p
+                  className="rounded-[18px] px-[16px] py-[13px] text-[13.5px]"
+                  style={{ background: "var(--cream)", color: "#8a6d3b" }}
+                >
+                  食谱入口已隐藏 · 数据保留，随时可恢复
+                </p>
+                {!systemImport.combos && (
+                  <SystemOffCard
+                    kind="combos"
+                    systemImport={systemImport}
+                    hasCustom={combos.length > 0}
+                    onImport={() => setShowImportSheet(true)}
+                    onCustomAdd={openCustomAdd}
+                  />
+                )}
+                {(systemImport.combos || combos.length > 0) && (
+                <ComboList
                 combos={combos}
                 recipes={recipes}
+                systemImported={systemImport.combos}
                 removedCount={removedCombos.length}
                 onManageSystem={() => setSystemSheet("combos")}
                 onOpenRecipe={(combo) => {
@@ -4361,7 +4477,18 @@ export function App() {
                 }
                 onAdd={() => { setEditingCombo(null); setShowComboSheet(true); }}
                 busy={updateComboItemsMutation.isPending || applyCombo.isPending || splitCombo.isPending || deleteCombo.isPending}
-              />
+                />
+                )}
+                <button
+                  type="button"
+                  aria-label="上传我的减脂餐，粘贴文字或食谱表添加套餐"
+                  onClick={() => { setEditingCombo(null); setShowComboSheet(true); }}
+                  className="w-full rounded-[24px] bg-white text-[16px] font-semibold"
+                  style={{ minHeight: 56, border: "1px solid rgba(0,0,0,0.06)", boxShadow: "0 8px 28px rgba(31,38,60,0.07)" }}
+                >
+                  + 上传我的减脂餐
+                </button>
+              </div>
             ) : (
               <>
             <div className="glass flex h-[46px] items-center gap-[8px] rounded-full px-[16px]">
@@ -4561,6 +4688,7 @@ export function App() {
         {tab === "draw" && (
           <div className="rise-in space-y-[16px]">
             <PageHeader title="抽一顿" sub="不想想吃什么，就交给随机" />
+            {poolEmpty ? emptyGuide : (<>
             <Segmented
               ariaLabel="抽哪一餐"
               disabled={rolling}
@@ -4702,6 +4830,7 @@ export function App() {
                 </div>
               </section>
             )}
+            </>)}
           </div>
         )}
 
@@ -4878,7 +5007,24 @@ export function App() {
 
             <button
               type="button"
-              aria-label={`营养依据，${foods.length}种食材、${combos.filter((c) => c.isPreset).length}套套餐与搭配算法来源，点按查看`}
+              aria-label={`系统内容，系统套餐${systemImport.combos ? "已导入" : "未导入"}，点按选择导入`}
+              onClick={() => setShowImportSheet(true)}
+              className="group-card flex w-full items-center gap-[12px] px-[18px] text-left"
+              style={{ minHeight: 58 }}
+            >
+              <Icon name="download" size={22} strokeWidth={1.55} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15.5px] font-semibold leading-[1.3]">系统内容</span>
+                <span className="block truncate text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
+                  系统套餐{systemImport.combos ? "已导入" : "未导入"}
+                </span>
+              </span>
+              <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
+            </button>
+
+            <button
+              type="button"
+              aria-label={`营养依据，${foods.length}种食材、${combos.length}套套餐与搭配算法来源，点按查看`}
               onClick={() => setShowNutrition(true)}
               className="group-card flex w-full items-center gap-[12px] px-[18px] text-left"
               style={{ minHeight: 58 }}
@@ -4887,7 +5033,7 @@ export function App() {
               <span className="min-w-0 flex-1">
                 <span className="block text-[15.5px] font-semibold leading-[1.3]">营养依据</span>
                 <span className="block truncate text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
-                  {foods.length}种食材 · {combos.filter((c) => c.isPreset).length}套套餐 · 搭配算法与来源
+                  {foods.length}种食材 · {combos.length}套套餐 · 搭配算法与来源
                 </span>
               </span>
               <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
@@ -5160,7 +5306,8 @@ export function App() {
           key={recipeDetail.id}
           recipe={recipeDetail}
           inCombos={recipeDetailCombo !== null || recipeInCombos(recipeDetail)}
-          busy={applyRecipe.isPending || favoriteRecipe.isPending || applyCombo.isPending || deleteSystemRecipe.isPending}
+          busy={applyRecipe.isPending || favoriteRecipe.isPending || applyCombo.isPending || deleteSystemRecipe.isPending || deleteCombo.isPending}
+          deleteLabel={recipeDetailCombo ? "删除这道我的食谱" : "删除这道系统食谱"}
           onClose={() => setRecipeDetailId(null)}
           onApplyToday={() => {
             if (recipeDetailCombo) {
@@ -5178,7 +5325,16 @@ export function App() {
           }}
           onDelete={
             recipeDetailCombo
-              ? null
+              ? () => {
+                  const combo = recipeDetailCombo;
+                  setRecipeDetailId(null);
+                  setConfirm({
+                    title: `删除我的食谱「${combo.name}」？`,
+                    body: "这是你自己添加的，删了就没了，也不再参与今日、一周和抽一顿。已排进一周/今日的餐单不动。",
+                    action: "删除",
+                    run: () => deleteCombo.mutate(combo.id),
+                  });
+                }
               : () => {
                   const recipe = recipeDetail;
                   setRecipeDetailId(null);
@@ -5190,6 +5346,16 @@ export function App() {
                   });
                 }
           }
+        />
+      )}
+
+      {showImportSheet && (
+        <ImportSystemSheet
+          systemImport={systemImport}
+          busy={importSystem.isPending}
+          onClose={() => setShowImportSheet(false)}
+          onImport={(args) => importSystem.mutate(args)}
+          onCustomAdd={openCustomAdd}
         />
       )}
 
@@ -5287,6 +5453,15 @@ export function App() {
           onSave={async (args) => {
             await saveCombo.mutateAsync(args);
             setShowComboSheet(false);
+          }}
+          onImportTable={async (drafts) => {
+            const r = await importCombos.mutateAsync(drafts);
+            if (r.ok) {
+              setShowComboSheet(false);
+              setLibView("combos");
+              setTab("library");
+            }
+            return r;
           }}
           onError={onError}
         />
@@ -7063,11 +7238,15 @@ function recipeCategory(recipe: Recipe): RecipeCategory {
 
 function RecipeList({
   recipes,
+  customRecipes,
+  systemImported,
   removedCount,
   onOpen,
   onManageSystem,
 }: {
   recipes: Recipe[];
+  customRecipes: Recipe[];
+  systemImported: boolean;
   removedCount: number;
   onOpen: (recipe: Recipe) => void;
   onManageSystem: () => void;
@@ -7099,8 +7278,48 @@ function RecipeList({
       return true;
     })
     .sort((a, b) => Number(a.unavailableReason !== null) - Number(b.unavailableReason !== null));
+  const showSystemControls = systemImported || deduped.length > 0;
   return (
     <div className="space-y-4">
+      {customRecipes.length > 0 && (
+        <section aria-label={`我的食谱，共${customRecipes.length}道`}>
+          <h2 className="mb-[10px] px-[2px] text-[17px] font-bold">
+            我的食谱 <span className="text-[13px] font-medium tabular-nums" style={{ color: "var(--dim)" }}>{customRecipes.length} 道</span>
+          </h2>
+          <div className="space-y-3">
+            {customRecipes.map((recipe) => (
+              <button
+                key={recipe.id}
+                type="button"
+                aria-label={`看搭配 ${recipe.name}，${MEAL_LABEL[recipe.mealType]}，${recipe.kcal}千卡，我添加的食谱`}
+                onClick={() => onOpen(recipe)}
+                className="group-card flex w-full items-center gap-3 px-4 py-3.5 text-left"
+                style={{ minHeight: 76 }}
+              >
+                <RecipeTile mealType={recipe.mealType} image={recipeImage(recipe)} alt="" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[16px] font-bold leading-snug">{recipe.name}</span>
+                  <span className="mt-0.5 block truncate text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
+                    我添加的 · {MEAL_LABEL[recipe.mealType]}
+                  </span>
+                  <span className="mt-0.5 text-[12.5px] leading-snug tabular-nums [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden" style={{ color: "#3a3a3c" }}>
+                    {recipe.dishItems.map(recipeItemLabel).join(" · ")}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-[20px] font-bold leading-none tabular-nums">{fmt(recipe.kcal)}</span>
+                  <span className="mt-1 block text-[11px] tabular-nums" style={{ color: "var(--dim)" }}>
+                    kcal · 蛋白 {fmt1(recipe.protein)}g
+                  </span>
+                  <span className="mt-1.5 block text-[13px] font-semibold">看搭配 ›</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {showSystemControls && (
+      <>
       <div className="glass flex h-[46px] items-center gap-[8px] rounded-full px-[16px]">
         <span style={{ color: "var(--dim)" }}>
           <Icon name="search" size={18} />
@@ -7223,7 +7442,7 @@ function RecipeList({
                   <span className="mt-0.5 block truncate text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
                     {recipeCategory(recipe)} · {MEAL_LABEL[recipe.mealType]}
                   </span>
-                  <span className="mt-0.5 block text-[12.5px] leading-snug tabular-nums" style={{ color: "#3a3a3c" }}>
+                  <span className="mt-0.5 text-[12.5px] leading-snug tabular-nums [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden" style={{ color: "#3a3a3c" }}>
                     {recipe.dishItems.map(recipeItemLabel).join(" · ")}
                   </span>
                   {unavailable && (
@@ -7258,6 +7477,8 @@ function RecipeList({
       <p className="text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
         只收午餐、晚餐的食材搭配，汤类、焖菜都在晚餐，不带做法步骤。每道只归一个分类（川菜/蒸菜一锅蒸/炒饭拌饭/炒菜/汤类/凉拌/焖菜/炖煲/煎烤），不重复。任一食材缺失或未启用，该菜不推荐 · 营养为估算，买菜自动拆食材。
       </p>
+      </>
+      )}
     </div>
   );
 }
@@ -7494,7 +7715,11 @@ function FridgeView({
   // 套餐推荐：只推固定公式完整（碳水+蛋白成品菜+蔬菜，加餐选1种）且食材都在库启用的套餐，
   // 按冰箱匹配度排，缺的样标克数；缺食材（不在库/未启用）整套不推。
   const comboScored = combos
-    .filter((c) => comboUnavailableReason(c, foods) === null && comboMissingSlots(c, foods, recipes).length === 0)
+    .filter(
+      (c) =>
+        comboUnavailableReason(c, foods) === null &&
+        (!c.isPreset || comboMissingSlots(c, foods, recipes).length === 0),
+    )
     .map((combo) => {
       const items = combo.items.filter((i) => i.state === "normal");
       const have = items.filter((i) => hasItem(i.name));
@@ -7616,7 +7841,7 @@ function FridgeView({
                   return (
                     <section key={combo.id} className="group-card" aria-label={`冰箱推荐套餐 ${combo.name}`}>
                       <div className="flex gap-3 px-3.5 pt-3">
-                        <RecipeTile mealType={meal} size={60} image={recipe ? recipeImage(recipe) : undefined} alt={recipe ? `${recipe.name}成品菜图` : ""} />
+                        <RecipeTile mealType={meal} size={60} image={(recipe ? recipeImage(recipe) : undefined) ?? (combo.imageRecipeId ? RECIPE_IMAGES[combo.imageRecipeId] : undefined)} alt={recipe ? `${recipe.name}成品菜图` : ""} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start gap-2">
                             <button
@@ -7681,7 +7906,9 @@ function FridgeView({
               <p className="mt-1.5 text-[13px] leading-relaxed" style={{ color: "var(--dim)" }}>
                 {readyOnly
                   ? "关掉「能直接做」，看看缺一样就能做的。"
-                  : "再加几样常见的蛋白或蔬菜试试，如鸡蛋、豆腐、鸡胸肉、西兰花。"}
+                  : recipes.length === 0 && combos.length === 0
+                    ? "系统套餐还没导入，你也还没添加。先去我的套餐导入或自己添加，这里就能按冰箱推荐。"
+                    : "再加几样常见的蛋白或蔬菜试试，如鸡蛋、豆腐、鸡胸肉、西兰花。"}
               </p>
             </div>
           ) : (
@@ -7777,6 +8004,7 @@ function RecipeDetailSheet({
   onFavorite,
   onGoCombos,
   onDelete,
+  deleteLabel = "删除这道系统食谱",
 }: {
   recipe: Recipe;
   inCombos: boolean;
@@ -7785,8 +8013,9 @@ function RecipeDetailSheet({
   onApplyToday: () => void;
   onFavorite: (() => void) | null;
   onGoCombos: () => void;
-  /** 删除这道系统食谱；自建套餐的搭配详情传 null，不显示。 */
+  /** 删除这道食谱（系统食谱或我添加的）；不显示时传 null。 */
   onDelete: (() => void) | null;
+  deleteLabel?: string;
 }) {
   const unavailable = recipe.unavailableReason;
   const image = recipeImage(recipe);
@@ -7896,16 +8125,290 @@ function RecipeDetailSheet({
       {onDelete && (
         <button
           type="button"
-          aria-label={`删除系统食谱${recipe.name}`}
+          aria-label={`${deleteLabel}：${recipe.name}`}
           disabled={busy}
           onClick={onDelete}
           className="mx-auto mt-[14px] flex items-center gap-[6px] rounded-full px-[16px] text-[13.5px] font-medium disabled:opacity-50"
           style={{ minHeight: 40, background: "#fdf0ef", color: "#b42318" }}
         >
           <Icon name="trash" size={16} />
-          删除这道系统食谱
+          {deleteLabel}
         </button>
       )}
+    </Sheet>
+  );
+}
+
+
+type SystemImportState = State["systemImport"];
+
+/**
+ * 系统内容未导入（2026-12-27 用户定，预览 off2 左）：默认没有系统
+ * 食谱和套餐，也不进今日/一周/抽一顿；可选择导入，也可自定义
+ * 添加。客户已有自己的内容时收成一条紧凑提示，不挡列表。
+ */
+function SystemOffCard({
+  kind,
+  systemImport,
+  hasCustom,
+  onImport,
+  onCustomAdd,
+}: {
+  kind: "recipes" | "combos";
+  systemImport: SystemImportState;
+  hasCustom: boolean;
+  onImport: () => void;
+  onCustomAdd: () => void;
+}) {
+  if (hasCustom) {
+    return (
+      <section
+        className="flex items-center gap-[12px] rounded-[24px] px-[16px] py-[14px]"
+        style={{ background: "var(--cream)" }}
+        aria-label={kind === "recipes" ? "系统食谱未导入，只用你的食谱" : "系统套餐未导入，只用你的套餐"}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-bold leading-snug">
+            {kind === "recipes" ? "系统食谱未导入" : "系统套餐未导入"}
+          </span>
+          <span className="mt-[2px] block text-[12.5px] leading-snug" style={{ color: "#6e6e73" }}>
+            今日 · 一周 · 抽一顿只用你添加的
+          </span>
+        </span>
+        <button
+          type="button"
+          aria-label="导入系统套餐"
+          onClick={onImport}
+          className="shrink-0 rounded-full bg-[var(--ink)] px-[16px] text-[13.5px] font-semibold text-white"
+          style={{ minHeight: 40 }}
+        >
+          导入系统
+        </button>
+      </section>
+    );
+  }
+  return (
+    <div className="space-y-[16px]">
+      <section aria-label="还没有食谱和套餐" className="px-[6px] pt-[18px] text-center">
+        <span
+          aria-hidden
+          className="mx-auto flex h-[92px] w-[92px] items-center justify-center rounded-[28px]"
+          style={{ background: "var(--group)", color: "#aeaeb2" }}
+        >
+          <Icon name="cloche" size={46} strokeWidth={1.4} />
+        </span>
+        <h2 className="mt-[20px] text-[22px] font-bold leading-[1.25]">
+          {kind === "recipes" ? "还没有食谱和套餐" : "还没有套餐"}
+        </h2>
+        <p className="mx-auto mt-[8px] max-w-[300px] text-[14px] leading-relaxed" style={{ color: "var(--dim)" }}>
+          系统套餐默认不带进来
+          <br />
+          也不会进今日、一周和抽一顿
+        </p>
+        <button
+          type="button"
+          aria-label="导入系统套餐"
+          onClick={onImport}
+          className="mt-[22px] flex h-[54px] w-full items-center justify-center rounded-full bg-[var(--ink)] text-[16.5px] font-semibold text-white"
+          style={{ minHeight: 54, boxShadow: "0 10px 26px rgba(0,0,0,0.18)" }}
+        >
+          导入系统套餐
+        </button>
+        <div className="mt-[12px] grid grid-cols-2 gap-[12px]">
+          <button
+            type="button"
+            aria-label="自定义添加，粘贴文字或手动添加食材"
+            onClick={onCustomAdd}
+            className="rounded-full text-[15px] font-semibold"
+            style={{ minHeight: 50, background: "rgba(120,120,128,0.12)" }}
+          >
+            自定义添加
+          </button>
+          <button
+            type="button"
+            aria-label="粘贴食谱表，整周表格一次导入多套"
+            onClick={onCustomAdd}
+            className="rounded-full text-[15px] font-semibold"
+            style={{ minHeight: 50, background: "rgba(120,120,128,0.12)" }}
+          >
+            粘贴食谱表
+          </button>
+        </div>
+      </section>
+
+      <section className="rounded-[24px] px-[18px] py-[16px]" style={{ background: "var(--cream)" }} aria-label="不导入也能用">
+        <h3 className="text-[16px] font-bold">不导入也能用</h3>
+        <p className="mt-[6px] text-[13.5px] leading-relaxed" style={{ color: "#6e6e73" }}>
+          今日、一周、抽一顿只用你添加的
+          <br />
+          还没有添加时，先按食材科学搭配
+        </p>
+      </section>
+
+      <section aria-label="系统内容">
+        <h3 className="mb-[8px] px-[2px] text-[13px] font-semibold" style={{ color: "var(--dim)" }}>
+          系统内容
+        </h3>
+        <div className="group-card px-[18px] py-[4px]">
+          {(
+            [{ label: "系统套餐", imported: systemImport.combos }] as const
+          ).map((row, i) => (
+            <button
+              key={row.label}
+              type="button"
+              aria-label={`${row.label}${row.imported ? "已导入" : "未导入"}，点按选择导入`}
+              onClick={onImport}
+              className={`flex w-full items-center justify-between py-[13px] text-left ${i === 0 ? "hairline-b" : ""}`}
+              style={{ minHeight: 48 }}
+            >
+              <span className="text-[15px]">{row.label}</span>
+              <span className="text-[13.5px]" style={{ color: "var(--dim)" }}>
+                {row.imported ? "已导入" : "未导入"}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/**
+ * 导入系统内容（预览 off2 右）：想要哪样导哪样，可只导食谱或只导
+ * 套餐；不导不影响使用，也可自定义添加（粘贴文字/食谱表）。
+ */
+function ImportSystemSheet({
+  systemImport,
+  busy,
+  onClose,
+  onImport,
+  onCustomAdd,
+}: {
+  systemImport: SystemImportState;
+  busy: boolean;
+  onClose: () => void;
+  onImport: (args: { recipes: boolean; combos: boolean }) => void;
+  onCustomAdd: () => void;
+}) {
+  const [wantCombos, setWantCombos] = useState(!systemImport.combos);
+  const canImport = wantCombos && !systemImport.combos;
+  const rows = [
+    {
+      key: "combos" as const,
+      label: "系统套餐",
+      sub: `${systemImport.comboTotal} 套 · 早 / 午 / 晚 / 加餐`,
+      imported: systemImport.combos,
+      checked: systemImport.combos || wantCombos,
+      toggle: () => setWantCombos((v) => !v),
+      tint: "#fbf3e2",
+      ink: "#a07c3f",
+    },
+  ];
+  return (
+    <Sheet title="导入系统套餐" leftLabel="关闭" dirty={false} onClose={onClose}>
+      <p className="mt-[8px] text-[13.5px]" style={{ color: "var(--dim)" }}>
+        想要哪样导哪样，不导不影响使用
+      </p>
+      <div className="mt-[16px] space-y-[12px]">
+        {rows.map((row) => (
+          <button
+            key={row.key}
+            type="button"
+            role="checkbox"
+            aria-checked={row.checked}
+            aria-label={`${row.label}，${row.sub}${row.imported ? "，已导入" : row.checked ? "，已选，点按取消" : "，未选，点按选择"}`}
+            disabled={busy || row.imported}
+            onClick={row.toggle}
+            className="group-card flex w-full items-center gap-[14px] px-[16px] py-[16px] text-left disabled:opacity-70"
+            style={{ minHeight: 78 }}
+          >
+            <span
+              aria-hidden
+              className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px]"
+              style={{ background: row.tint, color: row.ink }}
+            >
+              <Icon name="cloche" size={24} strokeWidth={1.5} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[16.5px] font-bold leading-snug">{row.label}</span>
+              <span className="mt-[3px] block text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
+                {row.imported ? `已导入 · ${row.sub}` : row.sub}
+              </span>
+            </span>
+            <span
+              aria-hidden
+              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] text-white"
+              style={{
+                background: row.checked ? "var(--ink)" : "transparent",
+                border: row.checked ? "none" : "1.5px solid rgba(120,120,128,0.4)",
+              }}
+            >
+              {row.checked && <Icon name="check" size={17} strokeWidth={2.2} />}
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="mt-[14px] text-[13px]" style={{ color: "var(--dim)" }}>
+        导入后可随时删除，删了不再自动回来
+      </p>
+      <button
+        type="button"
+        aria-label="导入所选系统内容"
+        disabled={busy || !canImport}
+        onClick={() => onImport({ recipes: false, combos: wantCombos && !systemImport.combos })}
+        className="mt-[14px] flex h-[54px] w-full items-center justify-center rounded-full bg-[var(--ink)] text-[16.5px] font-semibold text-white disabled:opacity-40"
+        style={{ minHeight: 54, boxShadow: "0 10px 26px rgba(0,0,0,0.18)" }}
+      >
+        {busy ? "导入中…" : canImport ? "导入所选" : "已全部导入"}
+      </button>
+      <button
+        type="button"
+        aria-label="暂不导入系统内容"
+        disabled={busy}
+        onClick={onClose}
+        className="mt-[12px] w-full rounded-full text-[15.5px] font-semibold disabled:opacity-50"
+        style={{ minHeight: 50, background: "rgba(120,120,128,0.12)" }}
+      >
+        暂不导入
+      </button>
+
+      <h3 className="mb-[8px] mt-[24px] px-[2px] text-[13px] font-semibold" style={{ color: "var(--dim)" }}>
+        自定义添加
+      </h3>
+      <div className="group-card px-[18px] py-[4px]">
+        {(
+          [
+            { label: "添加我的套餐", sub: "粘贴文字，自动拆食材" },
+            { label: "粘贴食谱表", sub: "整周表格，一次导入多套" },
+          ] as const
+        ).map((row, i, arr) => (
+          <button
+            key={row.label}
+            type="button"
+            aria-label={`${row.label}，${row.sub}`}
+            onClick={onCustomAdd}
+            className={`flex w-full items-center gap-[10px] py-[13px] text-left ${i === arr.length - 1 ? "" : "hairline-b"}`}
+            style={{ minHeight: 56 }}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15.5px] font-semibold leading-snug">{row.label}</span>
+              <span className="mt-[2px] block text-[12.5px]" style={{ color: "var(--dim)" }}>
+                {row.sub}
+              </span>
+            </span>
+            <span style={{ color: "#c7c7cc" }}>
+              <Icon name="chevron" size={15} />
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <section className="mt-[16px] rounded-[24px] px-[18px] py-[16px]" style={{ background: "var(--cream)" }} aria-label="页面联动">
+        <h3 className="text-[16px] font-bold">页面联动</h3>
+        <p className="mt-[6px] text-[13.5px] leading-relaxed" style={{ color: "#6e6e73" }}>
+          导入或添加后，今日 · 一周 · 抽一顿才从里面选
+        </p>
+      </section>
     </Sheet>
   );
 }
@@ -8058,6 +8561,8 @@ function comboUnavailableReason(combo: Combo, foods: Food[]): string | null {
   const problems: string[] = [];
   for (const item of combo.items) {
     if (item.state !== "normal") continue;
+    // 客户上传时没匹配上食材库的样不整套判不可用，生成时放下这一样。
+    if (item.foodId === null && !foods.some((f) => f.name === item.name)) continue;
     const food =
       (item.foodId !== null ? foods.find((f) => f.id === item.foodId) : undefined) ??
       foods.find((f) => f.name === item.name);
@@ -8334,12 +8839,14 @@ function ComboList({
   onAdd,
   onOpenRecipe,
   recipes,
+  systemImported,
   removedCount,
   onManageSystem,
   busy = false,
 }: {
   combos: Combo[];
   recipes: Recipe[];
+  systemImported: boolean;
   removedCount: number;
   onManageSystem: () => void;
   onOpenRecipe: (combo: Combo) => void;
@@ -8363,7 +8870,11 @@ function ComboList({
   // 组内仍按餐次、id 原顺序。
   const blockedIds = new Set(
     combos
-      .filter((c) => comboUnavailableReason(c, foods) !== null || comboMissingSlots(c, foods, recipes).length > 0)
+      .filter(
+        (c) =>
+          comboUnavailableReason(c, foods) !== null ||
+          (c.isPreset && comboMissingSlots(c, foods, recipes).length > 0),
+      )
       .map((c) => c.id),
   );
   const visible = combos
@@ -8414,6 +8925,7 @@ function ComboList({
           {visible.length}套
         </span>
       </div>
+      {systemImported && (
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -8431,7 +8943,8 @@ function ComboList({
           </span>
         )}
       </div>
-      {visible.length === 0 && (
+      )}
+      {visible.length === 0 && (systemImported || combos.length > 0) && (
         <EmptyState
           icon="cloche"
           title={mealFilter !== "all" ? `${MEAL_LABEL[mealFilter]}还没有套餐` : "还没有套餐"}
@@ -8459,7 +8972,8 @@ function ComboList({
           const open = expanded === combo.id;
           const unavailable = comboUnavailableReason(combo, foods);
           const missing = comboMissingSlots(combo, foods, recipes);
-          const blocked = unavailable !== null || missing.length > 0;
+          // 客户自己上传的菜缺样不挡：加入/生成时自动补齐主食和蔬菜。
+          const blocked = unavailable !== null || (combo.isPreset && missing.length > 0);
           const meal = combo.mealType as MealType;
           const recipe = recipeForCombo(recipes, combo);
           // 实物图：对应食谱成品图优先；午餐汤类食谱在晚餐时按菜名找图；
@@ -8470,6 +8984,7 @@ function ComboList({
               const byName = recipes.find((r) => r.name === combo.name);
               return byName ? recipeImage(byName) : undefined;
             })() ??
+            (combo.imageRecipeId ? RECIPE_IMAGES[combo.imageRecipeId] : undefined) ??
             COMBO_IMAGES[`${meal}:${combo.name}`];
           const pairing = comboPairingLabel(combo, recipes);
           return (
@@ -8520,7 +9035,7 @@ function ComboList({
                     type="button"
                     aria-label={`看搭配 ${pairing}（${combo.name}）`}
                     onClick={() => onOpenRecipe(combo)}
-                    className="mt-[6px] block w-full text-left text-[17px] font-bold leading-[1.35]"
+                    className="mt-[6px] w-full text-left text-[17px] font-bold leading-[1.35] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden"
                     style={{ minHeight: 24, overflowWrap: "anywhere" }}
                   >
                     {pairing}
@@ -8531,8 +9046,13 @@ function ComboList({
                     </p>
                   )}
                   {!unavailable && missing.length > 0 && (
-                    <p className="mt-[3px] text-[12px] font-medium leading-snug" style={{ color: "#b42318" }}>
-                      还缺{missing.join("、")}，补齐后才能加入
+                    <p
+                      className="mt-[3px] text-[12px] font-medium leading-snug"
+                      style={{ color: combo.isPreset ? "#b42318" : "#6e6e73" }}
+                    >
+                      {combo.isPreset
+                        ? `还缺${missing.join("、")}，补齐后才能加入`
+                        : `还缺${missing.join("、")}，加入和生成时自动补齐`}
                     </p>
                   )}
                   <div className="mt-[8px] flex items-center gap-2">
@@ -8625,10 +9145,15 @@ function ComboList({
                     {recipe ? `食谱 · ${recipe.name}` : combo.source} · 当前合计 {fmt(combo.kcal)} kcal · 蛋白 {combo.protein}g（估算，加入时按热量目标缩放，买菜清单自动合并克数）
                   </p>
                   {(unavailable || missing.length > 0) && (
-                    <p className="mt-2.5 text-[12px] font-medium leading-relaxed" style={{ color: "#b42318" }}>
+                    <p
+                      className="mt-2.5 text-[12px] font-medium leading-relaxed"
+                      style={{ color: unavailable || combo.isPreset ? "#b42318" : "#6e6e73" }}
+                    >
                       {unavailable
                         ? `这套暂不可用：${unavailable}。先在食材库启用，或把这样食材替换/恢复；在此之前不会被推荐或生成。`
-                        : `这套还缺${missing.join("、")}：划掉/标买不到后要用同类替换或恢复，按固定公式补齐碳水+蛋白成品菜+蔬菜（午晚餐须含肉鱼虾），才能加入今日/一周、被抽一顿和冰箱推荐。`}
+                        : combo.isPreset
+                          ? `这套还缺${missing.join("、")}：划掉/标买不到后要用同类替换或恢复，按固定公式补齐碳水+蛋白成品菜+蔬菜（午晚餐须含肉鱼虾），才能加入今日/一周、被抽一顿和冰箱推荐。`
+                          : `这套还缺${missing.join("、")}：不用改，加入今日/一周生成时会自动补齐主食和蔬菜，你上传的菜本身保留原样。`}
                     </p>
                   )}
                   <div className="mt-3 grid grid-cols-2 gap-2.5">
@@ -9252,17 +9777,21 @@ function FoodDetailSheet({
   );
 }
 
+type ComboDraft = ApiResponse<typeof api, "parseComboTable">["combos"][number];
+
 function ComboSheet({
   foods,
   initial,
   onClose,
   onSave,
+  onImportTable,
   onError,
 }: {
   foods: State["foods"];
   initial: Combo | null;
   onClose: () => void;
   onSave: (args: { id: number | null; name: string; source: string; mealType: MealType; items: ComboItem[] }) => Promise<void>;
+  onImportTable: (drafts: { name: string; source: string; mealType: MealType; items: ComboItem[] }[]) => Promise<{ ok: boolean; message: string }>;
   onError: (e: unknown) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
@@ -9275,6 +9804,9 @@ function ComboSheet({
   const [manualQuery, setManualQuery] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [tableDrafts, setTableDrafts] = useState<ComboDraft[]>([]);
+  const [tableSelected, setTableSelected] = useState<Set<number>>(new Set());
+  const [importingTable, setImportingTable] = useState(false);
 
   const totals = {
     kcal: Math.round(items.filter((i) => i.state === "normal").reduce((a, i) => a + i.kcal, 0)),
@@ -9282,29 +9814,63 @@ function ComboSheet({
   };
 
   const parse = async () => {
-    if (!paste.trim()) return setError("先粘贴一段食谱文字，比如：糙米饭120g+香煎鸡胸100g+西兰花200g");
+    if (!paste.trim()) {
+      return setError("先粘贴文字：一套如「糙米饭120g+鸡胸肉100g+西兰花200g」，食谱表整周粘贴也行");
+    }
     setParsing(true);
     setError("");
     try {
-      const result = await api.parseComboText({ text: paste.trim() });
-      if (result.items.length === 0) {
-        setNote(`没拆出食材：${result.unmatched.join("、") || paste.trim()}，换个写法试试，比如：糙米饭120g+鸡胸肉100g+西兰花200g`);
+      const result = await api.parseComboTable({ text: paste.trim() });
+      if (result.combos.length === 0) {
+        setTableDrafts([]);
+        setNote(
+          `没识别出套餐${result.unmatchedLines.length > 0 ? `：${result.unmatchedLines.slice(0, 3).join("；")}` : ""}。试试一行一餐，如「周一午餐：糙米饭一拳+鸡胸肉一掌心+西兰花一捧」`,
+        );
         return;
       }
-      setItems(result.items);
-      if (!name.trim()) {
-        setName(result.items.filter((i) => i.state === "normal").slice(0, 3).map((i) => i.name).join("") || "我的套餐");
+      if (result.combos.length === 1) {
+        const draft = result.combos[0];
+        if (!draft) return;
+        setTableDrafts([]);
+        setItems(draft.items);
+        setMealType(draft.mealType);
+        if (!name.trim()) {
+          setName(draft.name.includes("·") && !/周|第\d天/.test(draft.name) ? (draft.name.split("·")[1] ?? draft.name) : draft.name);
+        }
+        setNote(
+          draft.unmatched.length > 0
+            ? `没匹配上：${draft.unmatched.join("、")}（热量未计，可删掉或先去食物库添加）`
+            : `已拆出 ${draft.items.length} 样食材，热量按食物库估算`,
+        );
+        return;
       }
+      setTableDrafts(result.combos);
+      setTableSelected(new Set(result.combos.map((_, i) => i)));
       setNote(
-        result.unmatched.length > 0
-          ? `没匹配上：${result.unmatched.join("、")}（热量未计，可删掉或先去食物库添加）`
-          : `已拆出 ${result.items.length} 样食材，热量按食物库估算`,
+        `已识别 ${result.combos.length} 套${result.unmatchedLines.length > 0 ? `，${result.unmatchedLines.length} 行没识别（${result.unmatchedLines.slice(0, 2).join("；")}）` : ""}，确认后导入我的套餐`,
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "拆分失败，再试一次");
+      setError(e instanceof Error ? e.message : "识别失败，再试一次");
       void onError;
     } finally {
       setParsing(false);
+    }
+  };
+
+  const importTable = async () => {
+    const selected = tableDrafts.filter((_, i) => tableSelected.has(i));
+    if (selected.length === 0) return setError("先勾选要导入的套餐");
+    setError("");
+    setImportingTable(true);
+    try {
+      const r = await onImportTable(
+        selected.map((d) => ({ name: d.name, source: "食谱表导入", mealType: d.mealType, items: d.items })),
+      );
+      if (!r.ok) setError(r.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "导入失败，再试一次");
+    } finally {
+      setImportingTable(false);
     }
   };
 
@@ -9396,6 +9962,7 @@ function ComboSheet({
   );
   const dirty =
     paste.trim() !== "" ||
+    tableDrafts.length > 0 ||
     JSON.stringify({ name, source, mealType, items }) !== initialSnapshot;
 
   return (
@@ -9408,21 +9975,79 @@ function ComboSheet({
     >
         <div className="mt-4 space-y-4">
           <div>
-            <p className="mb-1.5 text-[12px]" style={{ color: "var(--dim)" }}>粘贴博主食谱文字，自动拆分匹配食物库</p>
+            <p className="mb-1.5 text-[12px]" style={{ color: "var(--dim)" }}>粘贴文字自动识别：一套食材，或整周食谱表一次导入多套</p>
             <textarea
-              aria-label="粘贴食谱文字"
-              {...FIELDS.parseComboText.text}
+              aria-label="粘贴食谱文字或食谱表"
+              {...FIELDS.parseComboTable.text}
               value={paste}
               onChange={(e) => setPaste(e.target.value)}
-              placeholder="比如：糙米饭120g+香煎鸡胸100g+西兰花200g"
-              rows={2}
+              placeholder={"比如：糙米饭120g+香煎鸡胸100g+西兰花200g\n或食谱表：\n周一早餐：玉米1根+鸡蛋1个+黄瓜150g\n周一午餐：糙米饭一拳+鸡胸肉一掌心+西兰花一捧"}
+              rows={4}
               className={`${inputCls} resize-none`}
               style={inputStyle}
             />
             <button type="button" onClick={parse} disabled={parsing} className="mt-2 w-full rounded-full py-2.5 text-[14px] font-semibold disabled:opacity-60" style={{ minHeight: 44, background: "rgba(120,120,128,0.12)" }}>
-              {parsing ? "拆分中…" : "拆分匹配食材"}
+              {parsing ? "识别中…" : "识别粘贴内容"}
             </button>
             {note && <p className="mt-2 text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>{note}</p>}
+            {tableDrafts.length > 0 && (
+              <div className="mt-3 space-y-3">
+                <div className="group-card px-4 py-1" aria-label={`识别出${tableDrafts.length}套套餐，勾选要导入的`}>
+                  {tableDrafts.map((draft, index) => {
+                    const checked = tableSelected.has(index);
+                    const kcal = Math.round(draft.items.reduce((a, i) => a + i.kcal, 0));
+                    return (
+                      <button
+                        key={`${draft.mealType}-${draft.name}-${index}`}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
+                        aria-label={`${draft.name}，${MEAL_LABEL[draft.mealType]}，约${kcal}千卡${checked ? "，已选，点按取消" : "，未选，点按选择"}`}
+                        onClick={() =>
+                          setTableSelected((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(index)) next.delete(index);
+                            else next.add(index);
+                            return next;
+                          })
+                        }
+                        className={`flex w-full items-center gap-3 py-3 text-left ${index === tableDrafts.length - 1 ? "" : "hairline-b"}`}
+                        style={{ minHeight: 56 }}
+                      >
+                        <span
+                          aria-hidden
+                          className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[8px] text-white"
+                          style={{
+                            background: checked ? "var(--ink)" : "transparent",
+                            border: checked ? "none" : "1.5px solid rgba(120,120,128,0.4)",
+                          }}
+                        >
+                          {checked && <Icon name="check" size={15} strokeWidth={2.2} />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14.5px] font-semibold leading-snug">{draft.name}</span>
+                          <span className="mt-0.5 block truncate text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
+                            {draft.items.map((i) => `${i.name.replace(/（[^）]*）/g, "")}${i.grams}g`).join(" · ")}
+                            {draft.unmatched.length > 0 ? ` · 没匹配：${draft.unmatched.join("、")}` : ""}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-[13px] font-semibold tabular-nums">{kcal} kcal</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  aria-label={`导入选中的${tableSelected.size}套套餐到我的套餐`}
+                  disabled={importingTable || tableSelected.size === 0}
+                  onClick={importTable}
+                  className="w-full rounded-full bg-[var(--ink)] text-[15.5px] font-semibold text-white disabled:opacity-50"
+                  style={{ minHeight: 50, boxShadow: "0 10px 26px rgba(0,0,0,0.18)" }}
+                >
+                  {importingTable ? "导入中…" : `导入这 ${tableSelected.size} 套`}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -9434,11 +10059,6 @@ function ComboSheet({
               <span className="mb-1.5 block text-[12px]" style={{ color: "var(--dim)" }}>来源</span>
               <input aria-label="套餐来源" {...FIELDS.saveCombo.source} value={source} onChange={(e) => setSource(e.target.value)} placeholder="自创" className={inputCls} style={inputStyle} />
             </label>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {COMBO_SOURCES.map((src) => (
-              <Chip key={src} active={source === src} ariaLabel={`来源${src}`} onClick={() => setSource(src)}>{src}</Chip>
-            ))}
           </div>
           <Segmented
             ariaLabel="套餐餐次"
