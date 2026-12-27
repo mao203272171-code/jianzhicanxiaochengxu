@@ -1,0 +1,13 @@
+{
+  "name": "@hatch/space-sdk",
+  "version": "0.0.0-standalone",
+  "private": true,
+  "type": "module",
+  "description": "Local standalone shim package: lets plain Bun resolve @hatch/space-sdk* (including the /fields macro, which bypasses build plugins) to the shim sources in this directory.",
+  "exports": {
+    ".": "./space-sdk.ts",
+    "./client": "./space-sdk-client.ts",
+    "./build": "./space-sdk-build.ts",
+    "./fields": "./space-sdk-fields.ts"
+  }
+}

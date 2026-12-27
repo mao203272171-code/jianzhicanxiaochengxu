@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-server/
+.generated/
+app.db
+app.db-shm
+app.db-wal
+.env
+.env.*
+!.env.example
+*.tsbuildinfo*
+audits/
+data/
+# 食谱实物图以 *.webp.b64 文本入库，构建时解码生成的 .webp 不入库
+client/src/assets/recipes/*.webp

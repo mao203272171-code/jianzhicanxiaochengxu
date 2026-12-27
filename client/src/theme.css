@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f5f5f7;
+  --text: #1d1d1f;
+  --dim: #86868b;
+  --border: rgba(0, 0, 0, 0.06);
+  --accent: #1d1d1f;
+  --on-accent: #ffffff;
+  --radius: 24px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+  --ink: #1d1d1f;
+  --group: #f5f5f7;
+  --hairline: rgba(0, 0, 0, 0.07);
+  --tile: #eef3ec;
+  --tile-ink: #5c6b5e;
+  --cream: #fbf3e2;
+  --gold: #a07c3f;
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+  body {
+    font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #ffffff;
+    color: var(--ink);
+  }
+  input:focus, select:focus, textarea:focus {
+    outline: none;
+  }
+  input[type="range"] {
+    accent-color: #1d1d1f;
+  }
+}
+
+/* 输入聚焦不画浏览器默认粗灰方框：全站输入框/文本域无 outline、无聚焦阴影，
+   聚焦态只保留控件本身的胶囊/圆角底。写在 layer 外并加 !important，
+   盖过 WebView 默认聚焦框与工具类。 */
+input, textarea, select {
+  outline: none !important;
+}
+input:not([type="range"], [type="checkbox"], [type="radio"], [type="date"]), textarea {
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
+}
+input:focus, input:focus-visible,
+textarea:focus, textarea:focus-visible,
+select:focus, select:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* 顶部极淡极光：青 / 紫 / 粉低饱和晕开，向下融进白底 */
+.aurora {
+  background:
+    radial-gradient(420px 260px at 8% -40px, rgba(168, 230, 224, 0.55), rgba(168, 230, 224, 0) 70%),
+    radial-gradient(460px 300px at 55% -90px, rgba(205, 195, 245, 0.5), rgba(205, 195, 245, 0) 70%),
+    radial-gradient(440px 300px at 100% -30px, rgba(255, 205, 190, 0.55), rgba(255, 205, 190, 0) 72%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 0, #ffffff 340px);
+  background-color: #ffffff;
+}
+
+/* 毛玻璃卡：半透明 + 细高光边 + 柔和投影 */
+.glass {
+  background: rgba(255, 255, 255, 0.58);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 34px rgba(31, 38, 60, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.group-card {
+  background: var(--group);
+  border-radius: 24px;
+}
+
+.hairline-b {
+  border-bottom: 1px solid var(--hairline);
+}
+
+@keyframes slot-pop {
+  0% { transform: scale(0.97); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.slot-pop { animation: slot-pop 0.3s ease-out; }
+
+@keyframes rise-in {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.rise-in { animation: rise-in 0.28s ease-out; }
+
+/* 左滑删除行前景：松手吸附动画，拖动中跟手无过渡 */
+.swipe-fg {
+  transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.swipe-fg.dragging {
+  transition: none;
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+/* 折叠展开：grid 行高 0fr→1fr 平滑过渡 */
+.collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 0.32s ease, opacity 0.25s ease, visibility 0s linear 0.32s;
+}
+.collapse-grid.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows 0.32s ease, opacity 0.25s ease, visibility 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slot-pop, .rise-in { animation: none; }
+  .collapse-grid, .swipe-fg { transition: none; }
+}
+
+/* 外观主题：极光（默认）/ 暖奶油 / 纯净白
+   暖奶油与极光同一逻辑：白底、分组卡浅灰不变，仅顶部渐变换奶油色相，
+   强调卡（本周计划）保持奶油色。整页不染奶油，避免遮罩下发棕。 */
+.aurora.theme-cream {
+  background:
+    radial-gradient(420px 260px at 8% -40px, rgba(250, 233, 199, 0.45), rgba(250, 233, 199, 0) 70%),
+    radial-gradient(460px 300px at 55% -90px, rgba(248, 226, 188, 0.38), rgba(248, 226, 188, 0) 70%),
+    radial-gradient(440px 300px at 100% -30px, rgba(253, 240, 218, 0.5), rgba(253, 240, 218, 0) 72%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 0, #ffffff 340px);
+  background-color: #ffffff;
+}
+.aurora.theme-plain {
+  background: #ffffff;
+  background-color: #ffffff;
+}

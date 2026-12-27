@@ -1,0 +1,8 @@
+{
+  "description": "A fat-loss meal planner mini program: generate a random one-week meal plan with custom settings, manage a food library with defaults plus custom add/remove, and randomly draw a single meal.",
+  "entry": "client/dist/index.html",
+  "name": "减脂餐小程序",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "jian-zhi-can-xiao-cheng-xu"
+}
