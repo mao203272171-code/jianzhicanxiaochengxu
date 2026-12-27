@@ -3225,8 +3225,20 @@ export function App() {
       prevInfoDate.current = info.date;
       setSelectedDate((cur) => (cur === prev ? info.date : cur));
       setViewMonday((cur) => (cur === mondayKeyOf(prev) ? mondayKeyOf(info.date) : cur));
+      // 跨天后存入哪天默认回到今天，不停在昨天的星期。
+      setSaveDay(info.weekdayIndex);
+      setComboDay(info.weekdayIndex);
     }
-  }, [info.date]);
+  }, [info.date, info.weekdayIndex]);
+  // 切页/切分段回到顶部：此前滚动位置带过去，新页标题被切掉一半。
+  const prevView = useRef(`${tab}|${libView}|${showWeight}|${showNutrition}`);
+  useEffect(() => {
+    const view = `${tab}|${libView}|${showWeight}|${showNutrition}`;
+    if (prevView.current !== view) {
+      prevView.current = view;
+      window.scrollTo({ top: 0 });
+    }
+  }, [tab, libView, showWeight, showNutrition]);
   const goToday = () => {
     setSelectedDate(info.date);
     setViewMonday(mondayKeyOf(info.date));
@@ -3300,7 +3312,9 @@ export function App() {
   const selectedTotals = mealTotals(selectedMeals, foods);
   const remaining = goal - selectedTotals.kcal;
   const pct = goal > 0 ? selectedTotals.kcal / goal : 0;
-  const selectedMealWord = data.settings.mealsPerDay === 2 ? "两餐" : "三餐";
+  // 按实际排的餐数说（改了餐数设置、下次生成才生效时不先改口）。
+  const selectedMealWord =
+    selectedMeals.filter((m) => m.mealType !== "snack").length === 2 ? "两餐" : "三餐";
   const selectedTitle = isTodaySelected
     ? `今日${selectedMealWord}`
     : selectedInCurrentWeek
@@ -4284,7 +4298,7 @@ export function App() {
                           style={{ width: `${total > 0 ? Math.min(100, (value / total) * 100) : 0}%`, background: "var(--ink)" }}
                         />
                       </span>
-                      <span className="w-[42px] shrink-0 text-right text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
+                      <span className="w-[54px] shrink-0 whitespace-nowrap text-right text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
                         {value}/{total}
                       </span>
                     </div>
@@ -7104,7 +7118,11 @@ function parseFridgeText(text: string, foods: Food[]): string[] {
     for (;;) {
       const start = text.indexOf(word, from);
       if (start < 0) break;
-      hits.push({ start, end: start + word.length, food });
+      // 否定说法不算有：「没有鸡蛋」「不吃牛肉」不能认成冰箱里有。
+      const before = text.slice(Math.max(0, start - 3), start);
+      if (!/(没有|没|无|不吃|不要|别放)$/.test(before)) {
+        hits.push({ start, end: start + word.length, food });
+      }
       from = start + word.length;
     }
   }
@@ -7149,6 +7167,19 @@ function FridgeView({
   const resultRef = useRef<HTMLDivElement>(null);
 
   const recognized = parseFridgeText(description, foods);
+  // 打字/语音说完自动存冰箱清单，切走再回来不丢（此前只点推荐或
+  // 胶囊才存）。防抖 700ms，不逐字发请求。
+  const recognizedKey = recognized.join("、");
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const fridgeNamesKey = fridgeNames.join("、");
+  useEffect(() => {
+    if (recognizedKey === fridgeNamesKey) return;
+    const timer = window.setTimeout(() => {
+      onChangeRef.current(recognizedKey ? recognizedKey.split("、") : []);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [recognizedKey, fridgeNamesKey]);
   const recognizedSet = new Set(recognized);
   const selectedCores = new Set(recognized.map(fridgeCore));
   const hasItem = (itemName: string): boolean => {
@@ -7645,7 +7676,9 @@ function RecipeDetailSheet({
         </button>
       </div>
       <p className="mt-[10px] text-center text-[12px]" style={{ color: "var(--dim)" }}>
-        加入今日按固定公式配齐碳水+肉鱼虾成品菜+另配蔬菜，按你的热量目标缩放，买菜清单合并克数
+        {["汤类", "炒饭拌饭", "焖菜"].includes(recipeCategory(recipe))
+          ? "这道一个菜就够，加入今日只放菜本身，不硬拼主食和另配蔬菜"
+          : "加入今日按固定公式配齐碳水+肉鱼虾成品菜+另配蔬菜，份量在正常范围内贴合热量目标，买菜清单合并克数"}
       </p>
     </Sheet>
   );
@@ -8293,6 +8326,7 @@ function FoodDetailSheet({
 }) {
   const [editing, setEditing] = useState(false);
   const [showComboPicker, setShowComboPicker] = useState(false);
+  const [comboQuery, setComboQuery] = useState("");
   const [name, setName] = useState(food.name);
   const [category, setCategory] = useState(zoneOf(food.category));
   const [grams, setGrams] = useState(String(food.grams));
@@ -8752,7 +8786,23 @@ function FoodDetailSheet({
 
           {showComboPicker && (
             <div className="group-card mt-[14px]" aria-label="选择要加入的套餐">
-              {combos.map((combo, i) => {
+              {/* 套餐有 520 套，不能整表塞进弹窗：先搜再选，只列前 30 套，
+                  自建套餐排前面。 */}
+              <div className="px-[16px] pt-[12px]">
+                <input
+                  aria-label="搜索套餐"
+                  value={comboQuery}
+                  onChange={(e) => setComboQuery(e.target.value)}
+                  placeholder="搜套餐名，如番茄牛肉"
+                  className="w-full rounded-[14px] px-3.5 py-3 text-[15px]"
+                  style={{ background: "#ffffff", minHeight: 44 }}
+                />
+              </div>
+              {combos
+                .filter((c) => !comboQuery.trim() || c.name.includes(comboQuery.trim()))
+                .sort((a, b) => Number(a.isPreset) - Number(b.isPreset) || a.id - b.id)
+                .slice(0, 30)
+                .map((combo, i, shown) => {
                 const already = combo.items.some((item) => item.foodId === food.id);
                 return (
                   <button
@@ -8761,7 +8811,7 @@ function FoodDetailSheet({
                     aria-label={already ? `${combo.name}里已经有${food.name}` : `把${food.name}加入套餐${combo.name}`}
                     disabled={busy || already}
                     onClick={() => onAddToCombo(combo.id)}
-                    className={`flex w-full items-center gap-[10px] px-[16px] py-[12px] text-left disabled:opacity-50 ${i === combos.length - 1 ? "" : "hairline-b"}`}
+                    className={`flex w-full items-center gap-[10px] px-[16px] py-[12px] text-left disabled:opacity-50 ${i === shown.length - 1 ? "" : "hairline-b"}`}
                     style={{ minHeight: 52 }}
                   >
                     <span className="min-w-0 flex-1">
