@@ -5,6 +5,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { RECIPE_IMAGES } from "./recipeImages";
+import { foodGlyph } from "./foodIcons";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -286,6 +287,15 @@ const SHORT_FOOD_NAME: Record<string, string> = {
 /** 食材简称：去掉括号里的口径说明，长名收短。 */
 function shortItemName(name: string): string {
   return SHORT_FOOD_NAME[name] ?? name.replace(/（[^）]*）/g, "").trim();
+}
+
+/** 本周菜单每餐只露主蛋白食材简称（旧显示）：蛋白质区里蛋白最高的一样，
+ * 没有蛋白质区食材时退到全餐蛋白最高的一样。 */
+function mealMainProteinName(meal: Meal): string {
+  const proteinItems = meal.items.filter((i) => zoneOf(i.category) === "蛋白质");
+  const pool = proteinItems.length > 0 ? proteinItems : meal.items;
+  const main = [...pool].sort((a, b) => b.protein - a.protein)[0];
+  return main ? shortItemName(main.name) : "";
 }
 
 /** 主食在菜名里可能出现的写法（燕麦片→燕麦、糙米饭→糙米、全麦馒头→馒头）。 */
@@ -1119,6 +1129,8 @@ function Icon({ name, size = 20, strokeWidth = 1.6 }: { name: string; size?: num
       return (<svg {...common}><path d="M7 21V3.5" /><path d="M7 4.2c3-1.8 6 1.2 10-.4v7c-4 1.6-7-1.4-10 .4" /><path d="M4.5 21h12" /></svg>);
     case "pencil":
       return (<svg {...common}><path d="m14.8 5.2 4 4L9 19l-4.6 1.1L5.5 15.5Z" /><path d="m13.4 6.6 4 4" /></svg>);
+    case "mic":
+      return (<svg {...common}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>);
     case "share":
       return (<svg {...common}><path d="M12 15V3.5M8.2 6.8 12 3l3.8 3.8" /><path d="M6.5 10.5H5a1.8 1.8 0 0 0-1.8 1.8v6.4A1.8 1.8 0 0 0 5 20.5h14a1.8 1.8 0 0 0 1.8-1.8v-6.4a1.8 1.8 0 0 0-1.8-1.8h-1.5" /></svg>);
     default:
@@ -1299,104 +1311,9 @@ function Ring({ pct, size = 84, stroke = 4, color = "var(--ink)", track = "rgba(
   );
 }
 
-function FirstCharTile({ name, size = 40 }: { name: string; size?: number }) {
-  size = sc(size);
-  return (
-    <span
-      aria-hidden
-      className="flex shrink-0 items-center justify-center font-semibold"
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size * 0.32,
-        background: "var(--tile)",
-        color: "var(--tile-ink)",
-        fontSize: size * 0.42,
-      }}
-    >
-      {name.slice(0, 1)}
-    </span>
-  );
-}
-
-/** Per-food fine linear glyphs (inner SVG only, 24 viewBox): every default
- *  food gets its own drawing inside the pale category tile, per the approved
- *  icon preview. Custom foods fall back to the category glyph below. */
-const FOOD_GLYPHS: Record<string, ReactNode> = {
-  // 主食
-  "糙米饭": (<><path d="M4 12.5h16a8 8 0 0 1-16 0Z" /><path d="M7.2 12.3c.6-2.4 2.5-3.7 4.8-3.7s4.2 1.3 4.8 3.7" /><circle cx="10" cy="10.7" r="0.55" fill="currentColor" stroke="none" /><circle cx="13.6" cy="10.3" r="0.55" fill="currentColor" stroke="none" /><path d="M9.5 20.9h5" /></>),
-  "燕麦粥": (<><path d="M12 21.2V8" /><path d="M12 8.6C9.6 8.6 7.9 7.2 7.7 5c2.1 0 3.8 1.3 4.3 3.6Z" /><path d="M12 8.6c2.4 0 4.1-1.4 4.3-3.6-2.1 0-3.8 1.3-4.3 3.6Z" /><path d="M12 12.6c-2.4 0-4.1-1.4-4.3-3.6 2.1 0 3.8 1.3 4.3 3.6Z" /><path d="M12 12.6c2.4 0 4.1-1.4 4.3-3.6-2.1 0-3.8 1.3-4.3 3.6Z" /><path d="M12 16.6c-2.4 0-4.1-1.4-4.3-3.6 2.1 0 3.8 1.3 4.3 3.6Z" /><path d="M12 16.6c2.4 0 4.1-1.4 4.3-3.6-2.1 0-3.8 1.3-4.3 3.6Z" /><path d="M12 19.6c-2 .3-3.7-.6-4.6-2.4 2-.4 3.8.5 4.6 2.4Z" /></>),
-  "全麦面包": (<><path d="M6 20.2v-7.6c0-3.4-1.2-4.5-.6-6.3C6 4.7 8.6 4 12 4s6 .7 6.6 2.3c.6 1.8-.6 2.9-.6 6.3v7.6Z" /><path d="M8.8 8.4c.5-.8 1.3-.8 1.8 0M12.2 8.4c.5-.8 1.3-.8 1.8 0" /></>),
-  "红薯": (<><path d="M5 16.6C4 14 7.8 9.8 12.6 8c3-1.1 5.6-.6 6.2.8.7 1.6-1.4 4.6-5 6.6-4 2.2-7.8 2.6-8.8 1.2Z" /><path d="M18.6 8.4c.4-1.5 1.6-2.4 3-2.5-.2 1.5-1.2 2.7-2.8 3" /><circle cx="9.5" cy="14.6" r="0.55" fill="currentColor" stroke="none" /><circle cx="13.8" cy="12.4" r="0.55" fill="currentColor" stroke="none" /></>),
-  "玉米": (<><rect x="9.4" y="3.4" width="5.2" height="11.4" rx="2.6" /><path d="M12 3.8v10.6M9.6 7.4c1.6.7 3.2.7 4.8 0M9.6 11c1.6.7 3.2.7 4.8 0" /><path d="M9.6 11.8C6.6 12.3 4.7 14.9 4.5 18.7c2.9.6 5.5-.7 6.9-3.2" /><path d="M14.4 11.8c3 .5 4.9 3.1 5.1 6.9-2.9.6-5.5-.7-6.9-3.2" /></>),
-  "藜麦饭": (<><path d="M12 21.2v-9.4" /><circle cx="12" cy="4.7" r="1.8" /><circle cx="8.4" cy="7.1" r="1.7" /><circle cx="15.6" cy="7.1" r="1.7" /><circle cx="9.3" cy="10.6" r="1.6" /><circle cx="14.7" cy="10.6" r="1.6" /><path d="M12 16.8c-2.5.2-4.4-1-5.2-3.1 2.3-.3 4.4.8 5.2 3.1Z" /></>),
-  "荞麦面": (<><path d="M4 13h16a8 8 0 0 1-16 0Z" /><path d="M7.4 13c1-2 2.7-3 4.6-3s3.6 1 4.6 3" /><path d="M10.2 7.2c0-1.3 1-1.5 1-2.9M13.6 7.2c0-1.3 1-1.5 1-2.9" /><path d="M9.5 21.4h5" /></>),
-  "土豆": (<><path d="M12 6.4c4 0 7 3 7 6.8S16 20.2 12 20.2 5 17.2 5 13.2s3-6.8 7-6.8Z" /><path d="M12 6.4c0-1.7 1-2.9 2.7-3.3.2 1.8-.8 3.1-2.7 3.3Z" /><circle cx="9" cy="12" r="0.55" fill="currentColor" stroke="none" /><circle cx="14.6" cy="15.4" r="0.55" fill="currentColor" stroke="none" /><circle cx="11.4" cy="16.8" r="0.55" fill="currentColor" stroke="none" /></>),
-  // 蛋白质
-  "鸡胸肉": (<><path d="M5.5 15.6C4 11.1 7.5 5.6 12.5 4.9c3.8-.5 6.8 2.2 6.7 5.7-.1 4.4-4.4 8.3-8.7 8.2-2.6 0-4.3-1.2-5-3.2Z" /><path d="M9 15.9c-1.6-2.8.6-6.6 3.8-7.4 2.4-.6 4.6 1 4.7 3.2.1 3-2.8 5.6-5.6 5.5-1.3 0-2.3-.5-2.9-1.3Z" /></>),
-  "去皮鸡腿": (<><path d="M15.9 13.2a6.1 6.1 0 1 0-8.6-8.6 6.1 6.1 0 0 0 8.6 8.6Z" /><path d="M9.2 7.6c1.4-1 3.3-1.1 4.8-.2" /><path d="M14.6 14.6l2.2 2.2M16.4 12.8l2.6 2.6" /><circle cx="19.3" cy="15.9" r="1.7" /><circle cx="16" cy="19.2" r="1.7" /></>),
-  "鸡蛋": (<><path d="M12 3.8c3.2 0 5.8 4.4 5.8 8.7a5.8 5.8 0 0 1-11.6 0C6.2 8.2 8.8 3.8 12 3.8Z" /><circle cx="12" cy="14.2" r="2.4" /></>),
-  "虾仁": (<><path d="M18.6 6c.7 5.4-2.1 10.7-7.4 12.7-3.1 1.2-6.2.4-7.7-1.9" /><path d="M18.6 6 21.2 4l-.7 3.6-2.9-.4" /><path d="M17.8 9.6c-1.8-.3-3.2-1.3-4-2.9M16 13.4c-1.9.1-3.6-.7-4.7-2.1M12.8 16.6c-1.8.6-3.7.2-5.1-.9" /><circle cx="16.9" cy="5.2" r="0.55" fill="currentColor" stroke="none" /></>),
-  "三文鱼": (<><path d="M3.4 12c2.8-3.8 6.4-5.7 10-5.7 2.4 0 4.4.9 6 2.4v6.6c-1.6 1.5-3.6 2.4-6 2.4-3.6 0-7.2-1.9-10-5.7Z" /><path d="M19.4 8.7 21.6 5.8v12.4l-2.2-2.9" /><circle cx="7.4" cy="10.8" r="0.6" fill="currentColor" stroke="none" /><path d="M10.6 7.2c-1.2 1.5-1.8 3.1-1.8 4.8s.6 3.3 1.8 4.8M14 7c-1.1 1.6-1.7 3.3-1.7 5s.6 3.4 1.7 5" /></>),
-  "瘦牛肉": (<><path d="M12 4.6c4.6 0 7.6 3.2 7.6 7.4s-3.4 7.4-7.8 7.4S4.4 16.2 4.4 12.2 7.4 4.6 12 4.6Z" /><ellipse cx="10.4" cy="10.4" rx="3" ry="2.3" transform="rotate(-18 10.4 10.4)" /><path d="M13.6 15.6c1.4.4 2.8-.2 3.6-1.4" /></>),
-  "豆腐": (<><path d="M12 4.2 19 8.1v7.8l-7 3.9-7-3.9V8.1Z" /><path d="M5 8.1l7 3.9 7-3.9M12 12v7.8" /><circle cx="8.6" cy="14.6" r="0.55" fill="currentColor" stroke="none" /><circle cx="15.6" cy="11" r="0.55" fill="currentColor" stroke="none" /></>),
-  "毛豆": (<><path d="M6.2 18.4C5.2 11.4 9.2 5.8 15.8 4.2c1.7 5.6-.7 11.6-6.2 14.2-1.5.7-3 .7-3.4 0Z" /><path d="M8.6 15.2c1.8.4 3.6-.4 4.6-2M10.2 11.4c1.8.3 3.5-.6 4.4-2.2M12.2 7.8c1.6.2 3.1-.7 3.9-2.1" /></>),
-  "鳕鱼": (<><path d="M3.4 12c2.8-3.8 6.4-5.7 10-5.7 2.4 0 4.4.9 6 2.4v6.6c-1.6 1.5-3.6 2.4-6 2.4-3.6 0-7.2-1.9-10-5.7Z" /><path d="M19.4 8.7 21.6 5.8v12.4l-2.2-2.9" /><circle cx="7.4" cy="10.8" r="0.6" fill="currentColor" stroke="none" /><path d="M10.4 7.4c-1.1 1.4-1.7 3-1.7 4.6s.6 3.2 1.7 4.6" /></>),
-  "瘦猪肉": (<><path d="M12 4.8c4.4 0 7.4 3.1 7.4 7.2s-3.3 7.2-7.6 7.2S4.6 16 4.6 12.2 7.6 4.8 12 4.8Z" /><path d="M12 7.6c2.9 0 4.9 2 4.9 4.6" /><circle cx="10.6" cy="12.6" r="2" /><circle cx="10.6" cy="12.6" r="0.55" fill="currentColor" stroke="none" /></>),
-  "天贝": (<><rect x="4.6" y="7" width="14.8" height="10.4" rx="2.2" /><path d="M4.6 10.4h14.8" /><circle cx="8.4" cy="13.8" r="0.6" fill="currentColor" stroke="none" /><circle cx="12" cy="15" r="0.6" fill="currentColor" stroke="none" /><circle cx="15.6" cy="13.8" r="0.6" fill="currentColor" stroke="none" /><circle cx="10.2" cy="8.7" r="0.55" fill="currentColor" stroke="none" /><circle cx="14" cy="8.7" r="0.55" fill="currentColor" stroke="none" /></>),
-  // 蔬菜
-  "西兰花": (<><circle cx="8.2" cy="8.6" r="3.4" /><circle cx="15.8" cy="8.6" r="3.4" /><circle cx="12" cy="5.8" r="3.2" /><path d="M10.4 11.4 9.8 20.4h4.4l-.6-9" /></>),
-  "菠菜": (<><path d="M12 3.4C16.2 6.4 18.2 10 18.2 13.6a6.2 6.2 0 0 1-12.4 0C5.8 10 7.8 6.4 12 3.4Z" /><path d="M12 7v13.6M12 11l3-2.2M12 14.6l-3.2-2.4" /></>),
-  "黄瓜": (<><path d="M5.4 15.6C4.2 13.4 7.6 8.2 12.4 5.8c2.6-1.3 5.2-1.2 6 .2.9 1.6-.8 4.9-4 7.4-3.6 2.8-7.8 3.8-9 2.2Z" /><path d="M7.2 15.2c2.8-1 6.4-3.6 8.8-6.6" /><path d="M18.2 6.2c.8-.8 1.9-1 2.9-.6" /></>),
-  "番茄": (<><circle cx="12" cy="13.8" r="6.8" /><path d="M12 7V4.6M8.6 6.4c1.2.9 2.3 1.3 3.4 1.3s2.2-.4 3.4-1.3M9.8 5.2c.7.9 1.4 1.5 2.2 1.8.8-.3 1.5-.9 2.2-1.8" /></>),
-  "胡萝卜": (<><path d="M8 8.6h8c-.4 4.4-1.8 8.6-4 12.2C9.8 17.2 8.4 13 8 8.6Z" /><path d="M12 8.6c0-2-.8-3.6-2.4-4.6M12 8.6c.2-2.2 1.2-3.8 3-4.8M12 8.6V3.4" /><path d="M9.6 12.4h3M10.4 16h2.4" /></>),
-  "生菜沙拉": (<><path d="M12 20.6c-4.5 0-7.2-3.4-7.2-7.6 0-3 1.8-5.5 4.1-6.7.7-1.7 1.8-2.5 3.1-2.5s2.4.8 3.1 2.5c2.3 1.2 4.1 3.7 4.1 6.7 0 4.2-2.7 7.6-7.2 7.6Z" /><path d="M12 20.6c-2.6-2-3.9-5-3.9-8.6 0-2 .6-3.8 1.8-5.2M12 20.6c2.6-2 3.9-5 3.9-8.6 0-2-.6-3.8-1.8-5.2" /></>),
-  "彩椒": (<><path d="M12 7.2c1.2-1 3-1.2 4.4-.4 2 1.1 3 3.4 2.8 6-.2 3.4-1.6 7.6-4 7.8-1 .1-1.8-.5-3.2-.5s-2.2.6-3.2.5c-2.4-.2-3.8-4.4-4-7.8-.2-2.6.8-4.9 2.8-6 1.4-.8 3.2-.6 4.4.4Z" /><path d="M12 7.2c-.2-1.6.6-3 2-3.8M9.4 7.4c-.8 3.6-.6 7.8.6 11.8M14.6 7.4c.8 3.6.6 7.8-.6 11.8" /></>),
-  "芦笋": (<><path d="M7 20.6V9M12 20.6V7.6M17 20.6V9" /><path d="M5.2 9.4 7 4.6l1.8 4.8M10.2 8 12 3.2 13.8 8M15.2 9.4 17 4.6l1.8 4.8" /><path d="M5.6 14.6h2.8M10.6 13.2h2.8M15.6 14.6h2.8" /></>),
-  "菌菇拼盘": (<><path d="M4.2 12.4a7.8 6.4 0 0 1 15.6 0Z" /><path d="M9.2 12.4l-.8 7a1.6 1.6 0 0 0 1.6 1.8h4a1.6 1.6 0 0 0 1.6-1.8l-.8-7" /><circle cx="9" cy="9" r="0.55" fill="currentColor" stroke="none" /><circle cx="14.8" cy="8.2" r="0.55" fill="currentColor" stroke="none" /></>),
-  "辣拌豆芽": (<><path d="M16.8 5.4c1.1 6-2.4 12-8.8 14.5-1.8.7-3.6.6-4.6-.3 5.4-1.2 9.4-5.6 10.4-11.5" /><path d="M13.8 8.1c.6-1.9 2.1-3.3 4.2-3.7-.3 2-1.6 3.5-3.5 4.1" /><path d="M7.6 15.8c-1.2.2-2.4-.4-3-1.5M10.4 13.4c-1.2.1-2.3-.6-2.8-1.7" /></>),
-  // 蔬菜区 · 水果
-  "苹果": (<><path d="M12 8.2c1.1-1.2 3-1.7 4.7-1 2.4 1 3.6 3.7 3.1 6.7-.5 3.4-2.7 7.1-4.9 7.1-1 0-1.7-.5-2.9-.5s-1.9.5-2.9.5c-2.2 0-4.4-3.7-4.9-7.1-.5-3 .7-5.7 3.1-6.7 1.7-.7 3.6-.2 4.7 1Z" /><path d="M12 8.2c0-2 .9-3.6 2.6-4.6M14.6 3.8c1.7-.7 3.4-.5 4.6.4-.7 1.5-2.2 2.4-4 2.2" /></>),
-  "香蕉": (<><path d="M6.2 4.6c.4 7.4 5 13 12.4 15 1 .3 2-.2 2.4-1.1.3-.8-.1-1.7-.9-2C13.9 14.4 9.8 10 8.6 4.2" /><path d="M8.6 4.2 6.2 4.6M9.4 9.6c1.8 3.4 4.8 5.9 8.6 7.3" /></>),
-  "蓝莓": (<><circle cx="12" cy="13.6" r="7" /><path d="M9.4 9.2l1.4 1.6 1.2-2 1.2 2 1.4-1.6-.6 2.6H10Z" /><path d="M15.8 5.4c1.6-.8 3.3-.7 4.5.2-.6 1.5-2 2.5-3.8 2.4" /></>),
-  "橙子": (<><circle cx="11.6" cy="14" r="6.8" /><path d="M13.4 8c.8-2.2 2.6-3.6 5-3.8-.2 2.4-1.8 4.2-4.2 4.7" /><circle cx="9.4" cy="13" r="0.55" fill="currentColor" stroke="none" /><circle cx="13.8" cy="16.4" r="0.55" fill="currentColor" stroke="none" /></>),
-  "猕猴桃": (<><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2.6" /><circle cx="12" cy="6.6" r="0.55" fill="currentColor" stroke="none" /><circle cx="16.8" cy="8.8" r="0.55" fill="currentColor" stroke="none" /><circle cx="17.4" cy="14" r="0.55" fill="currentColor" stroke="none" /><circle cx="14" cy="17.2" r="0.55" fill="currentColor" stroke="none" /><circle cx="9.6" cy="17.2" r="0.55" fill="currentColor" stroke="none" /><circle cx="6.6" cy="13.8" r="0.55" fill="currentColor" stroke="none" /><circle cx="7.4" cy="8.6" r="0.55" fill="currentColor" stroke="none" /></>),
-  "草莓": (<><path d="M12 20.8C7.6 17.4 5.4 13.8 5.8 10.6c.3-2.4 2.2-3.9 4.4-3.6.7.1 1.2.4 1.8.4s1.1-.3 1.8-.4c2.2-.3 4.1 1.2 4.4 3.6.4 3.2-1.8 6.8-6.2 10.2Z" /><path d="M7.6 6.8c1.4.9 2.9 1.3 4.4 1.3s3-.4 4.4-1.3M12 7.6V4.4M9.4 5.4c.8.9 1.7 1.5 2.6 1.8.9-.3 1.8-.9 2.6-1.8" /><circle cx="9.6" cy="12.4" r="0.55" fill="currentColor" stroke="none" /><circle cx="14.2" cy="12" r="0.55" fill="currentColor" stroke="none" /><circle cx="12" cy="15.8" r="0.55" fill="currentColor" stroke="none" /></>),
-  "梨": (<><path d="M12 8.4c.9-1 2.4-1.4 3.8-.8 2 .9 3 3.2 2.7 5.6-.4 3.8-3.2 7.4-6.5 7.4s-6.1-3.6-6.5-7.4c-.3-2.4.7-4.7 2.7-5.6 1.4-.6 2.9-.2 3.8.8Z" /><path d="M12 8.4c0-2 .8-3.6 2.4-4.6M14.4 4c1.6-.7 3.3-.5 4.5.4-.7 1.5-2.1 2.4-3.9 2.2" /></>),
-  "牛油果": (<><path d="M12 3.6c2.6 0 4.2 2.6 5.2 5.4.9 2.5 1.4 4.6 1.4 6.2a6.6 6.6 0 0 1-13.2 0c0-1.6.5-3.7 1.4-6.2C7.8 6.2 9.4 3.6 12 3.6Z" /><circle cx="12" cy="15.4" r="2.7" /></>),
-  "葡萄": (<><path d="M12 7.4c0-1.8.8-3.2 2.2-4.2M14.2 3.4c1.6-.6 3.2-.4 4.4.5-.7 1.4-2.1 2.3-3.8 2.1" /><circle cx="8.8" cy="9.4" r="2.2" /><circle cx="13.4" cy="9" r="2.2" /><circle cx="16.6" cy="11.8" r="2.2" /><circle cx="10.6" cy="13.2" r="2.2" /><circle cx="14.8" cy="15.6" r="2.2" /><circle cx="11.8" cy="17.8" r="2.2" /></>),
-  // 蛋白质区 · 奶类饮品
-  "无糖酸奶": (<><path d="M6.4 9.2h11.2l-1 10.2a2 2 0 0 1-2 1.8H9.4a2 2 0 0 1-2-1.8Z" /><path d="M5.4 9.2h13.2M7.6 6.4h8.8l.8 2.8H6.8Z" /><path d="M9.6 15.6c1.6-1.4 3.2-1.4 4.8 0" /></>),
-  "希腊酸奶": (<><path d="M4 12.8h16a8 8 0 0 1-16 0Z" /><path d="M7.2 12.6c1.2-2.6 3-3.9 4.8-3.9 1.2 0 2 .7 2 1.7 0 .9-.8 1.5-1.8 1.4" /><path d="M15.6 8.2c1.4-1.6 3.2-2.2 5-1.9-.3 1.8-1.5 3.2-3.3 3.7" /><path d="M9.5 21.2h5" /></>),
-  "低脂牛奶": (<><path d="M9.6 3.6h4.8v3.2c1.6.8 2.6 2.4 2.6 4.4v7.6a2.2 2.2 0 0 1-2.2 2.2H9.2A2.2 2.2 0 0 1 7 18.8v-7.6c0-2 1-3.6 2.6-4.4Z" /><path d="M9.6 6.8h4.8M7 13.4h10M7 17.6h10" /></>),
-  "无糖豆浆": (<><path d="M7 9h10l-1.1 10.4a2 2 0 0 1-2 1.8h-3.8a2 2 0 0 1-2-1.8Z" /><path d="M6.2 9h11.6M13.8 9l2-5h2.8" /><ellipse cx="11.4" cy="15.4" rx="2.2" ry="2.8" transform="rotate(18 11.4 15.4)" /></>),
-  "拿铁": (<><path d="M5.4 9.4h11.4v5.4a5.2 5.2 0 0 1-5.2 5.2h-1a5.2 5.2 0 0 1-5.2-5.2Z" /><path d="M16.8 11h1.4a3 3 0 0 1 0 6h-1.8" /><path d="M11.1 16.4c-1.8-1.2-2.7-2.3-2.7-3.4 0-.9.7-1.6 1.5-1.6.5 0 .9.3 1.2.7.3-.4.7-.7 1.2-.7.8 0 1.5.7 1.5 1.6 0 1.1-.9 2.2-2.7 3.4Z" /><path d="M4.6 21.4h13" /></>),
-  "蛋白粉": (<><path d="M8.6 7.2h6.8l.8 3v8.6a2.2 2.2 0 0 1-2.2 2.2h-4a2.2 2.2 0 0 1-2.2-2.2v-8.6Z" /><path d="M9.4 4h5.2v3.2H9.4Z" /><path d="M10.4 13.4h3.2M10.4 16.6h3.2" /></>),
-  "椰子水": (<><path d="M4.6 12.6a7.4 7.4 0 0 0 14.8 0Z" /><path d="M6.4 12.6a5.6 4.6 0 0 1 11.2 0" /><path d="M13.4 9.6l2.4-5.4h2.8" /><circle cx="9.6" cy="16.6" r="0.55" fill="currentColor" stroke="none" /><circle cx="14" cy="17.4" r="0.55" fill="currentColor" stroke="none" /></>),
-  "奶酪": (<><path d="M4 16.8 18.6 7.4c.9-.6 2 .1 2 1.2v8.2c0 .8-.7 1.4-1.4 1.4H5.4C4.2 18.2 3.6 17.4 4 16.8Z" /><circle cx="15.6" cy="13.8" r="1.9" /><circle cx="9.4" cy="15.6" r="1.3" /><circle cx="17.8" cy="10.6" r="0.9" /></>),
-  // 坚果
-  "杏仁": (<><path d="M12 3.4c3 3.2 5 7.2 5 11a5 5 0 0 1-10 0c0-3.8 2-7.8 5-11Z" /><path d="M12 7.4c1.6 2.2 2.6 4.8 2.6 7.2" /></>),
-  "核桃": (<><circle cx="12" cy="12.8" r="7.2" /><path d="M12 5.6c-1.6 2.2 1.6 3.4 0 5.6s1.6 3.4 0 5.6-1.4 2.4 0 3.2" /><path d="M12 5.6c.4-1.2 1.4-2 2.8-2.2" /></>),
-  "花生酱": (<><path d="M7.2 8.4h9.6v10.4a2.2 2.2 0 0 1-2.2 2.2H9.4a2.2 2.2 0 0 1-2.2-2.2Z" /><path d="M6.4 5h11.2v3.4H6.4Z" /><path d="M12 11.2c1.4 0 2.4 1 2.4 2.2 0 .8-.4 1.4-1 1.9.6.5 1 1.1 1 1.9 0 1.2-1 2.2-2.4 2.2s-2.4-1-2.4-2.2c0-.8.4-1.4 1-1.9-.6-.5-1-1.1-1-1.9 0-1.2 1-2.2 2.4-2.2Z" /></>),
-  "奇亚籽": (<><path d="M4 13.4h16a8 8 0 0 1-16 0Z" /><ellipse cx="8.6" cy="10.6" rx="1.5" ry="2" transform="rotate(-24 8.6 10.6)" /><ellipse cx="12.4" cy="9.6" rx="1.5" ry="2" transform="rotate(14 12.4 9.6)" /><ellipse cx="15.8" cy="11" rx="1.5" ry="2" transform="rotate(38 15.8 11)" /><path d="M9.5 21.8h5" /></>),
-  "亚麻籽": (<><path d="M12 21.2V10M12 13.4c-2 .2-3.8-.8-4.8-2.6M12 11.8c2 .2 3.8-.8 4.8-2.6" /><circle cx="7" cy="8.2" r="2.3" /><circle cx="17" cy="6.6" r="2.3" /><circle cx="12" cy="6.4" r="2.5" /></>),
-  "橄榄油": (<><path d="M10.2 3.4h3.6v4c1.8.9 3 2.7 3 4.9v6.5a2.2 2.2 0 0 1-2.2 2.2h-5.2a2.2 2.2 0 0 1-2.2-2.2v-6.5c0-2.2 1.2-4 3-4.9Z" /><path d="M10.2 7.4h3.6" /><ellipse cx="12" cy="15.4" rx="2.3" ry="3" /><path d="M12 12.4c.6-1 1.6-1.6 2.8-1.7-.2 1.2-1 2.2-2.2 2.6" /></>),
-  "腰果": (<><path d="M15.8 4.2c3.4 1.8 5 5.4 3.9 9-1 3.4-4.2 5.6-7.8 5.4-3-.2-5.4-2.2-5.9-5-.4-2.4.8-4.8 3-6 .6 1.8 2 3 3.9 3.4 2.2.4 4.2-.8 5-2.8.5-1.3.1-2.8-1-3.8Z" /></>),
-  "南瓜籽": (<><path d="M12 3.8c3.2 2.8 5 6.6 5 10.4a5 5 0 0 1-10 0c0-3.8 1.8-7.6 5-10.4Z" /><path d="M12 7.2c1.7 1.9 2.7 4.4 2.7 7a2.7 2.7 0 0 1-5.4 0c0-2.6 1-5.1 2.7-7Z" /></>),
-};
-
-/** Exact food glyph, else a known food named inside a combo item, else null. */
-function foodGlyph(name?: string): ReactNode | null {
-  if (!name) return null;
-  const exact = FOOD_GLYPHS[name];
-  if (exact) return exact;
-  const key = Object.keys(FOOD_GLYPHS)
-    .filter((k) => name.includes(k))
-    .sort((a, b) => b.length - a.length)[0];
-  return key ? (FOOD_GLYPHS[key] ?? null) : null;
-}
-
-/** Pale rounded-square tile: per-food glyph when named, else category glyph. */
+/** Pale rounded-square tile: every named food gets its own glyph (exact,
+ *  keyword-matched, or generated from its name — see foodIcons.tsx); the
+ *  category glyph below is only for nameless meal tiles. */
 function CategoryTile({ category: rawCategory, name, size = 44 }: { category: string; name?: string; size?: number }) {
   const category = zoneOf(rawCategory);
   const style = CATEGORY_STYLE[category] ?? { bg: "var(--tile)", ink: "var(--tile-ink)" };
@@ -4008,12 +3925,10 @@ export function App() {
                     const dateNum = Number(addDaysKey(addDaysKey(info.date, -info.weekdayIndex), dayIndex).slice(8, 10));
                     const mealLabels = day.meals.map((meal) => ({
                       meal,
-                      label: mealDishLabel(meal, recipes, combos),
+                      name: mealMainProteinName(meal),
                     }));
                     const daySummary = mealLabels
-                      .map(({ meal, label }) =>
-                        `${MEAL_LABEL[meal.mealType as MealType]}${label.dish}${label.staple ? `加${label.staple}` : ""}`,
-                      )
+                      .map(({ meal, name }) => `${MEAL_LABEL[meal.mealType as MealType]}${name}`)
                       .join("，");
                     return (
                       <div key={day.dayLabel} className="relative">
@@ -4023,7 +3938,7 @@ export function App() {
                           aria-expanded={expanded}
                           onClick={() => setExpandedDay(expanded ? -1 : dayIndex)}
                           className="flex w-full items-center gap-[9px] px-[12px] py-[10px] text-left"
-                          style={{ minHeight: 76 }}
+                          style={{ minHeight: 72 }}
                         >
                           <span className="relative shrink-0">
                             <span
@@ -4050,19 +3965,14 @@ export function App() {
                               />
                             )}
                           </span>
-                          <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-                            {mealLabels.map(({ meal, label }) => (
-                              <span key={meal.mealType} className="flex min-w-0 items-baseline gap-[6px]">
-                                <span className="w-[14px] shrink-0 text-[11px]" style={{ color: "var(--dim)" }}>
+                          <span className="flex min-w-0 flex-1 items-baseline gap-x-[8px] overflow-hidden whitespace-nowrap">
+                            {mealLabels.map(({ meal, name }) => (
+                              <span key={meal.mealType} className="flex min-w-0 items-baseline gap-[4px]">
+                                <span className="shrink-0 text-[11.5px]" style={{ color: "var(--dim)" }}>
                                   {MEAL_SHORT[meal.mealType as MealType]}
                                 </span>
                                 <span className="min-w-0 truncate text-[13.5px] font-semibold leading-[1.35]">
-                                  {label.dish}
-                                  {label.staple && (
-                                    <span className="font-normal" style={{ color: "var(--dim)" }}>
-                                      {` + ${label.staple}`}
-                                    </span>
-                                  )}
+                                  {name}
                                 </span>
                               </span>
                             ))}
@@ -4070,7 +3980,7 @@ export function App() {
                           <span className="flex shrink-0 items-center gap-[6px]">
                             <span className="text-right">
                               <span className="block text-[17px] font-bold leading-[1.2] tabular-nums">{fmt(day.kcal)}</span>
-                              <span className="block text-[11px] leading-[1.3] tabular-nums" style={{ color: "var(--dim)" }}>
+                              <span className="block text-[11.5px] leading-[1.3] tabular-nums" style={{ color: "var(--dim)" }}>
                                 蛋白 {Math.round(day.protein)}g
                               </span>
                             </span>
@@ -4216,14 +4126,14 @@ export function App() {
         {tab === "library" && (
           <div className="rise-in space-y-[16px]">
             <PageHeader
-              title={libView === "recipes" ? "食谱专区" : libView === "combos" ? "我的套餐" : libView === "fridge" ? "冰箱推荐" : "食物库"}
+              title={libView === "recipes" ? "食谱专区" : libView === "combos" ? "我的套餐" : libView === "fridge" ? "冰箱有什么" : "食物库"}
               sub={
                 libView === "recipes"
                   ? "午餐 · 晚餐食材搭配 · 成品菜实拍图，买菜自动拆食材"
                   : libView === "combos"
                     ? `按早餐 · 午餐 · 晚餐 · 加餐分，一套 = 成品菜 + 主食`
                     : libView === "fridge"
-                      ? "输入或勾选冰箱食材，按匹配度推荐，缺什么标注"
+                      ? "说一句就行，我来推荐能做的菜"
                       : `${foods.length} 种 · 已启用 ${enabledCount}`
               }
               action={
@@ -6711,7 +6621,7 @@ function AddFoodSheet({
     <Sheet title="添加自定义食物" dirty={dirty} saving={add.isPending} onSave={submit} onClose={onClose}>
         <div className="mt-4 space-y-4">
           <div className="flex items-end gap-3">
-            <FirstCharTile name={name.trim() || "食"} size={52} />
+            <CategoryTile category={category} name={name.trim() || undefined} size={52} />
             <label className="block flex-1">
               <span className="mb-1.5 block text-[12px]" style={{ color: "var(--dim)" }}>食物名称</span>
               <input
@@ -6900,7 +6810,7 @@ function recipeCategory(recipe: Recipe): RecipeCategory {
   const exception = RECIPE_CATEGORY_EXCEPTIONS[recipe.id];
   if (exception) return exception;
   const name = recipe.name;
-  if (/麻婆|干锅|香辣|酸汤|麻辣|椒麻|辣椒炒鸡蛋/.test(name)) return "川菜";
+  if (recipe.tags.includes("川菜") || /麻婆|干锅|香辣|酸汤|麻辣|椒麻|辣椒炒鸡蛋|鱼香|宫保|水煮|藤椒|酸辣|回锅|干煸/.test(name)) return "川菜";
   if (/炒饭|拌饭|饭$/.test(name)) return "炒饭拌饭";
   if (recipe.tags.includes("炖汤") || /汤|羹|粥/.test(name)) return "汤类";
   if (recipe.tags.includes("拌") || /凉拌|沙拉|捞汁|白灼/.test(name)) return "凉拌";
@@ -7079,9 +6989,10 @@ function RecipeList({
 }
 
 
-/** 冰箱推荐：输入/勾选冰箱里有的食材，按匹配度推荐食谱，缺什么标注出来。
- * 匹配按食材核心名（去掉括号说明），米饭类、鸡腿/鸡腿肉等同物别名互通；
- * 主食缺失单独标注（可换家里有的主食），不和菜食材混在一起。 */
+/** 冰箱推荐（按预览图 fridge2）：一句话描述冰箱有什么 + 常用胶囊点选，
+ * 点「推荐能做的菜」从食谱库按匹配度推荐，卡片标已有/能直接做/缺什么。
+ * 匹配按食材核心名，米饭类、鸡腿/鸡腿肉等同物别名互通；
+ * 主食缺失单独标注（可换家里主食），不和菜食材混在一起。 */
 const FRIDGE_ALIASES: string[][] = [
   ["糙米饭", "白米饭", "藜麦饭", "小米粥", "杂粮粥"],
   ["鸡腿肉", "鸡腿"],
@@ -7096,7 +7007,67 @@ const FRIDGE_ALIASES: string[][] = [
 function fridgeCore(name: string): string {
   return name.replace(/（[^）]*）/g, "").trim();
 }
-const FRIDGE_COMMON = ["鸡蛋", "番茄", "鸡胸肉", "西兰花", "老豆腐", "虾仁", "黄瓜", "菠菜", "瘦牛肉", "白菜"];
+/** 预览图常用胶囊：显示名 -> 食材库里的名字。 */
+const FRIDGE_COMMON: { label: string; food: string }[] = [
+  { label: "鸡蛋", food: "鸡蛋" },
+  { label: "番茄", food: "番茄" },
+  { label: "鸡胸肉", food: "鸡胸肉" },
+  { label: "白菜", food: "白菜" },
+  { label: "西兰花", food: "西兰花" },
+  { label: "豆腐", food: "老豆腐" },
+  { label: "虾仁", food: "虾仁" },
+  { label: "牛肉", food: "瘦牛肉" },
+  { label: "土豆", food: "土豆" },
+  { label: "菠菜", food: "菠菜" },
+  { label: "胡萝卜", food: "胡萝卜" },
+  { label: "菌菇", food: "菌菇（香菇鲜）" },
+];
+/** 口头说法 -> 食材库名字，一句话里说「牛肉」「豆腐」也能认。 */
+const FRIDGE_SPOKEN: Record<string, string> = {
+  牛肉: "瘦牛肉",
+  猪肉: "瘦猪肉",
+  豆腐: "老豆腐",
+  菌菇: "菌菇（香菇鲜）",
+  香菇: "菌菇（香菇鲜）",
+  鸡腿: "鸡腿肉（去皮）",
+  鸭胸: "鸭胸肉（去皮）",
+  西红柿: "番茄",
+  米饭: "白米饭",
+};
+
+/** 从一句话里认食材：按食材名/口头说法在句中找，长名优先、不重叠，
+ * 「还有半颗白菜」这类带量词的说法也能认出白菜。返回食材库名字，按出现顺序。 */
+function parseFridgeText(text: string, foods: Food[]): string[] {
+  const enabled = new Set(foods.filter((f) => f.enabled).map((f) => f.name));
+  const candidates: { word: string; food: string }[] = [];
+  for (const food of foods) {
+    if (!food.enabled) continue;
+    const core = fridgeCore(food.name);
+    if (core.length >= 2) candidates.push({ word: core, food: food.name });
+  }
+  for (const [word, food] of Object.entries(FRIDGE_SPOKEN)) {
+    if (enabled.has(food)) candidates.push({ word, food });
+  }
+  const hits: { start: number; end: number; food: string }[] = [];
+  for (const { word, food } of candidates) {
+    let from = 0;
+    for (;;) {
+      const start = text.indexOf(word, from);
+      if (start < 0) break;
+      hits.push({ start, end: start + word.length, food });
+      from = start + word.length;
+    }
+  }
+  hits.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start);
+  const taken: { start: number; end: number }[] = [];
+  const picked: { start: number; food: string }[] = [];
+  for (const hit of hits) {
+    if (taken.some((t) => hit.start < t.end && t.start < hit.end)) continue;
+    taken.push(hit);
+    if (!picked.some((p) => p.food === hit.food)) picked.push(hit);
+  }
+  return picked.sort((a, b) => a.start - b.start).map((p) => p.food);
+}
 
 function FridgeView({
   foods,
@@ -7111,66 +7082,92 @@ function FridgeView({
   onChange: (names: string[]) => void;
   onOpen: (recipe: Recipe) => void;
 }) {
-  const [query, setQuery] = useState("");
+  const [description, setDescription] = useState(() => fridgeNames.map(fridgeCore).join("、"));
   const [hint, setHint] = useState("");
-  const [zone, setZone] = useState("蔬菜");
-  const [checklistOpen, setChecklistOpen] = useState(() => fridgeNames.length === 0);
-  const [mealFilter, setMealFilter] = useState<"all" | MealType>("all");
-  const [missingFilter, setMissingFilter] = useState<"all" | "ready" | "one" | "two">("all");
-  const [shownCount, setShownCount] = useState(20);
-  useEffect(() => { setShownCount(20); }, [fridgeNames, mealFilter, missingFilter]);
+  const [recommended, setRecommended] = useState(false);
+  const [readyOnly, setReadyOnly] = useState(false);
+  const [shownCount, setShownCount] = useState(10);
+  const [listening, setListening] = useState(false);
+  const resultRef = useRef<HTMLDivElement>(null);
 
-  const enabledFoods = foods.filter((f) => f.enabled);
-  const selected = new Set(fridgeNames);
-  const selectedCores = new Set(fridgeNames.map(fridgeCore));
+  const recognized = parseFridgeText(description, foods);
+  const recognizedSet = new Set(recognized);
+  const selectedCores = new Set(recognized.map(fridgeCore));
   const hasItem = (itemName: string): boolean => {
     const core = fridgeCore(itemName);
     if (selectedCores.has(core)) return true;
     const group = FRIDGE_ALIASES.find((g) => g.includes(core));
     return group ? group.some((n) => selectedCores.has(n)) : false;
   };
-  const toggle = (name: string) => {
+
+  const toggleCommon = (label: string, food: string) => {
     setHint("");
-    onChange(selected.has(name) ? fridgeNames.filter((n) => n !== name) : [...fridgeNames, name]);
+    let next: string;
+    if (recognizedSet.has(food)) {
+      // 从一句话里把这个食材的说法去掉（显示名/核心名/口头说法都清）
+      const words = [label, fridgeCore(food), ...Object.entries(FRIDGE_SPOKEN).filter(([, f]) => f === food).map(([w]) => w)];
+      next = description;
+      for (const word of [...new Set(words)].sort((a, b) => b.length - a.length)) {
+        next = next.split(word).join("");
+      }
+      next = next.replace(/[、，,；;]\s*(?=[、，,；;]|$)/g, "").replace(/^[、，,；;\s]+/, "").trim();
+    } else {
+      const base = description.trim().replace(/[、，,；;]$/, "");
+      next = base ? `${base}、${label}` : label;
+    }
+    setDescription(next);
+    onChange(parseFridgeText(next, foods));
   };
 
-  const q = query.trim();
-  const suggestions = q
-    ? enabledFoods
-        .filter((f) => !selected.has(f.name) && (f.name.includes(q) || fridgeCore(f.name).includes(q)))
-        .slice(0, 8)
-    : [];
-  const addFromInput = () => {
-    const tokens = q.split(/[、，,；;\s]+/).filter(Boolean);
-    if (tokens.length === 0) return;
-    const added: string[] = [];
-    const unknown: string[] = [];
-    const ambiguous: string[] = [];
-    for (const token of tokens) {
-      const exact = enabledFoods.find((f) => fridgeCore(f.name) === token || f.name === token);
-      const contains = enabledFoods.filter(
-        (f) => fridgeCore(f.name).includes(token) || token.includes(fridgeCore(f.name)),
-      );
-      const match = exact ?? (contains.length === 1 ? contains[0] : undefined);
-      if (match) {
-        if (!selected.has(match.name) && !added.includes(match.name)) added.push(match.name);
-      } else if (contains.length > 1) {
-        ambiguous.push(token);
-      } else {
-        unknown.push(token);
+  const recommend = () => {
+    if (recognized.length === 0) {
+      setHint("还没认出食材，说一样冰箱里有的，如鸡蛋、番茄、鸡胸肉");
+      setRecommended(false);
+      return;
+    }
+    setHint("");
+    onChange(recognized);
+    setReadyOnly(false);
+    setShownCount(10);
+    setRecommended(true);
+    window.setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+
+  const startVoice = () => {
+    type Recognition = {
+      lang: string;
+      interimResults: boolean;
+      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onend: (() => void) | null;
+      onerror: (() => void) | null;
+      start: () => void;
+    };
+    const w = window as unknown as {
+      SpeechRecognition?: new () => Recognition;
+      webkitSpeechRecognition?: new () => Recognition;
+    };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) {
+      setHint("这个浏览器不支持语音输入，打字说一句也行");
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = "zh-CN";
+    rec.interimResults = false;
+    rec.onresult = (e) => {
+      const said = e.results[0]?.[0]?.transcript?.trim() ?? "";
+      if (said) {
+        setDescription((prev) => (prev.trim() ? `${prev.trim()}、${said}` : said));
+        setHint("");
       }
-    }
-    if (added.length > 0) onChange([...fridgeNames, ...added]);
-    if (ambiguous.length > 0) {
-      setQuery(ambiguous[0] ?? "");
-      setHint(`「${ambiguous.join("、")}」有好几种，点下面具体的加进冰箱`);
-    } else if (unknown.length > 0) {
-      setQuery("");
-      setHint(`没认出「${unknown.join("、")}」：食材库里没有，先去食材页添加再勾选`);
-    } else {
-      setQuery("");
-      setHint(added.length > 0 ? `已加入冰箱：${added.map(fridgeCore).join("、")}` : "这些已经在冰箱里了");
-    }
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = () => {
+      setListening(false);
+      setHint("没听清，再试一次或打字说一句");
+    };
+    setListening(true);
+    rec.start();
   };
 
   const scored = recipes
@@ -7192,343 +7189,198 @@ function FridgeView({
         b.have.length - a.have.length ||
         a.recipe.kcal - b.recipe.kcal,
     );
-  const readyCount = scored.filter((s) => s.missing.length === 0 && !s.stapleMissing).length;
-  const oneMissingCount = scored.filter(
-    (s) => s.missing.length + (s.stapleMissing ? 1 : 0) === 1,
-  ).length;
-  const visible = scored.filter((s) => {
-    if (mealFilter !== "all" && s.recipe.mealType !== mealFilter) return false;
-    const miss = s.missing.length + (s.stapleMissing ? 1 : 0);
-    if (missingFilter === "ready" && miss !== 0) return false;
-    if (missingFilter === "one" && miss > 1) return false;
-    if (missingFilter === "two" && miss > 2) return false;
-    return true;
-  });
-
-  const zoneFoods = enabledFoods.filter((f) => zoneOf(f.category) === zone);
+  const visible = readyOnly
+    ? scored.filter((s) => s.missing.length === 0 && !s.stapleMissing)
+    : scored;
 
   return (
-    <div className="space-y-4">
-      <section aria-label="我的冰箱">
-        <div className="mb-[8px] flex items-baseline justify-between px-[2px]">
-          <h2 className="text-[17px] font-bold leading-[1.3]">
-            我的冰箱{" "}
-            <span className="text-[13px] font-medium tabular-nums" style={{ color: "var(--dim)" }}>
-              {fridgeNames.length} 样
+    <div>
+      <section aria-label="冰箱有什么">
+        <div
+          className="rounded-[28px] bg-white px-[18px] pb-[14px] pt-[16px]"
+          style={{ boxShadow: "0 10px 34px rgba(31,38,60,0.09), inset 0 1px 0 rgba(255,255,255,0.9)" }}
+        >
+          <textarea
+            aria-label="描述冰箱里有什么，一句话就行"
+            value={description}
+            onChange={(e) => { setDescription(e.target.value); setHint(""); }}
+            placeholder="如：鸡蛋、番茄、鸡胸肉，还有半颗白菜"
+            rows={2}
+            className="w-full resize-none border-0 bg-transparent text-[17px] leading-[1.45] outline-none focus:outline-none"
+            style={{ border: "none", outline: "none", boxShadow: "none", WebkitAppearance: "none", appearance: "none" }}
+          />
+          <div className="mt-[6px] flex items-center justify-between">
+            <span className="text-[13px] tabular-nums" style={{ color: "var(--dim)" }} role="status">
+              {listening ? "正在听…" : `已识别 ${recognized.length} 样`}
             </span>
-          </h2>
-          {fridgeNames.length > 0 && (
             <button
               type="button"
-              aria-label="清空冰箱食材"
-              onClick={() => { onChange([]); setHint(""); }}
-              className="text-[13px]"
-              style={{ color: "var(--dim)", minHeight: 28 }}
+              aria-label="语音说冰箱里有什么"
+              onClick={startVoice}
+              className="flex h-[38px] w-[38px] items-center justify-center rounded-full"
+              style={{ minHeight: 38, background: "rgba(120,120,128,0.10)", color: listening ? "#b42318" : "#3a3a3c" }}
             >
-              清空
-            </button>
-          )}
-        </div>
-        <div className="group-card px-4 py-3.5">
-          {fridgeNames.length === 0 ? (
-            <>
-              <p className="text-[14px] leading-relaxed" style={{ color: "#3a3a3c" }}>
-                把冰箱里有的食材加进来，按匹配度给你推荐能做的菜，缺什么会标出来。
-              </p>
-              <div className="mt-3 flex flex-wrap gap-[8px]" role="group" aria-label="常用食材快捷加入">
-                {FRIDGE_COMMON.filter((n) => enabledFoods.some((f) => f.name === n)).map((name) => (
-                  <Chip key={name} active={false} ariaLabel={`把${name}加入冰箱`} onClick={() => toggle(name)} className="px-3.5">
-                    + {name}
-                  </Chip>
-                ))}
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-wrap gap-[8px]" role="group" aria-label="冰箱里已选食材，点按移除">
-              {fridgeNames.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  aria-label={`从冰箱移除${fridgeCore(name)}`}
-                  onClick={() => toggle(name)}
-                  className="rounded-full text-[14px] font-medium text-white"
-                  style={{ minHeight: 36, padding: "0 14px", background: "var(--ink)" }}
-                >
-                  {fridgeCore(name)} ✕
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="mt-3 flex items-center gap-[8px]">
-            <div className="glass flex h-[46px] min-w-0 flex-1 items-center gap-[8px] rounded-full px-[16px]">
-              <span style={{ color: "var(--dim)" }}>
-                <Icon name="search" size={18} />
-              </span>
-              <input
-                aria-label="输入冰箱食材，可用顿号分隔多样"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") addFromInput(); }}
-                placeholder="输入食材，如鸡蛋、番茄、鸡胸"
-                className="h-full w-full min-w-0 flex-1 border-0 bg-transparent text-[15px] outline-none focus:outline-none focus:ring-0"
-                style={{ border: "none", outline: "none", boxShadow: "none", WebkitAppearance: "none", appearance: "none" }}
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label="清除冰箱食材输入"
-                  onClick={() => setQuery("")}
-                  className="flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full text-[12px]"
-                  style={{ background: "rgba(120,120,128,0.22)", color: "#ffffff", minHeight: 24 }}
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              aria-label="把输入的食材加入冰箱"
-              onClick={addFromInput}
-              className="shrink-0 rounded-full bg-[var(--ink)] px-5 text-[15px] font-semibold text-white"
-              style={{ minHeight: 46 }}
-            >
-              加入
+              <Icon name="mic" size={19} strokeWidth={1.7} />
             </button>
           </div>
-          {suggestions.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-[8px]" role="group" aria-label="食材联想，点按加入冰箱">
-              {suggestions.map((food) => (
-                <Chip
-                  key={food.id}
-                  active={false}
-                  ariaLabel={`把${fridgeCore(food.name)}加入冰箱`}
-                  onClick={() => { toggle(food.name); setQuery(""); }}
-                  className="px-3.5"
-                >
-                  + {fridgeCore(food.name)}
-                </Chip>
-              ))}
-            </div>
-          )}
-          {hint && (
-            <p className="mt-2.5 text-[12.5px] leading-relaxed" style={{ color: "var(--dim)" }} role="status">
-              {hint}
-            </p>
-          )}
         </div>
-      </section>
-
-      <section aria-label="冰箱推荐食谱">
-        <div className="mb-[8px] flex items-baseline justify-between px-[2px]">
-          <h2 className="text-[17px] font-bold leading-[1.3]">推荐食谱</h2>
-          {fridgeNames.length > 0 && (
-            <span className="text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
-              能直接做 {readyCount} 道 · 缺1样 {oneMissingCount} 道
-            </span>
-          )}
-        </div>
-        {fridgeNames.length === 0 ? (
-          <EmptyState
-            icon="basket"
-            title="先告诉我冰箱里有什么"
-            sub="输入或勾选几样食材，这里按匹配度推荐午餐、晚餐，缺什么会标出来。"
-            actionLabel="去勾选食材"
-            onAction={() => setChecklistOpen(true)}
-          />
-        ) : scored.length === 0 ? (
-          <EmptyState
-            icon="search"
-            title="这些食材暂时配不出食谱"
-            sub="换几样常见的蛋白或蔬菜试试，如鸡蛋、豆腐、鸡胸肉、西兰花。"
-            actionLabel="再加几样食材"
-            onAction={() => setChecklistOpen(true)}
-          />
-        ) : (
-          <>
-            <Segmented
-              ariaLabel="按餐次筛选冰箱推荐"
-              value={mealFilter}
-              onChange={setMealFilter}
-              options={[
-                { value: "all", label: "全部" },
-                { value: "lunch", label: "午餐" },
-                { value: "dinner", label: "晚餐" },
-              ]}
-            />
-            <div className="mt-2.5 flex flex-wrap gap-[8px]" role="group" aria-label="按缺料多少筛选冰箱推荐">
-              {([
-                ["all", "全部匹配"],
-                ["ready", "能直接做"],
-                ["one", "缺1样内"],
-                ["two", "缺2样内"],
-              ] as const).map(([value, label]) => (
-                <Chip
-                  key={value}
-                  active={missingFilter === value}
-                  ariaLabel={`筛选${label}的冰箱推荐`}
-                  onClick={() => setMissingFilter(value)}
-                  className="px-3.5"
-                >
-                  {label}
-                </Chip>
-              ))}
-            </div>
-            <p className="mt-3 text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
-              按匹配度排序 · 共 {visible.length} 道用到冰箱食材
-            </p>
-            {visible.length === 0 ? (
-              <div className="mt-3">
-                <EmptyState
-                  icon="cloche"
-                  title="这个筛选下没有菜"
-                  sub="放宽到「缺2样内」或「全部匹配」看看最接近的几道。"
-                  actionLabel="看全部匹配"
-                  onAction={() => { setMissingFilter("all"); setMealFilter("all"); }}
-                />
-              </div>
-            ) : (
-              <div className="mt-3 space-y-3">
-                {visible.slice(0, shownCount).map(({ recipe, have, missing, stapleMissing, total, haveCount, pct }) => {
-                  const ready = missing.length === 0 && !stapleMissing;
-                  return (
-                    <button
-                      key={recipe.id}
-                      type="button"
-                      aria-label={`看搭配 ${recipe.name}，匹配${haveCount}/${total}${ready ? "，能直接做" : `，缺${[...missing.map((i) => fridgeCore(i.name)), ...(stapleMissing ? [`主食${fridgeCore(stapleMissing.name)}`] : [])].join("、")}`}`}
-                      onClick={() => onOpen(recipe)}
-                      className="group-card flex w-full items-center gap-3 px-4 py-3.5 text-left"
-                      style={{ minHeight: 86 }}
-                    >
-                      <RecipeTile mealType={recipe.mealType} size={60} image={recipeImage(recipe)} alt={`${recipe.name}成品菜图`} />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="truncate text-[16px] font-bold leading-snug">{recipe.name}</span>
-                          {ready && (
-                            <span
-                              className="shrink-0 rounded-full px-2 py-[2px] text-[11px] font-semibold"
-                              style={{ background: "#e2efe0", color: "#3f7a4a" }}
-                            >
-                              能直接做
-                            </span>
-                          )}
-                        </span>
-                        <span className="mt-0.5 block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-                          {recipeCategory(recipe)} · {MEAL_LABEL[recipe.mealType]} · {recipe.kcal} kcal · 蛋白 {fmt1(recipe.protein)}g
-                        </span>
-                        <span className="mt-1 block text-[12.5px] leading-snug" style={{ color: "#3f7a4a" }}>
-                          ✓ 有 {have.map((i) => fridgeCore(i.name)).join(" · ")}
-                          {recipe.staple && !stapleMissing ? ` · 主食${fridgeCore(recipe.staple.name)}` : ""}
-                        </span>
-                        {(missing.length > 0 || stapleMissing) && (
-                          <span className="mt-0.5 block text-[12.5px] leading-snug">
-                            {missing.length > 0 && (
-                              <span style={{ color: "#b42318" }}>
-                                缺 {missing.map(recipeItemLabel).join(" · ")}
-                              </span>
-                            )}
-                            {missing.length > 0 && stapleMissing ? " · " : ""}
-                            {stapleMissing && (
-                              <span style={{ color: "#a07c3f" }}>
-                                缺主食 {recipeItemLabel(stapleMissing)}（可换家里主食）
-                              </span>
-                            )}
-                          </span>
-                        )}
-                      </span>
-                      <span className="shrink-0 text-right">
-                        <span className="block text-[20px] font-bold leading-none tabular-nums">
-                          {Math.round(pct * 100)}%
-                        </span>
-                        <span className="mt-1 block text-[11px] tabular-nums" style={{ color: "var(--dim)" }}>
-                          匹配 {haveCount}/{total}
-                        </span>
-                        <span className="mt-1.5 block text-[13px] font-semibold">看搭配 ›</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {visible.length > shownCount && (
-              <button
-                type="button"
-                aria-label={`显示更多冰箱推荐，还有${visible.length - shownCount}道`}
-                onClick={() => setShownCount((n) => n + 20)}
-                className="mt-3 w-full rounded-full text-[15px] font-semibold"
-                style={{ minHeight: 50, background: "rgba(120,120,128,0.12)" }}
-              >
-                显示更多（还有 {visible.length - shownCount} 道）
-              </button>
-            )}
-            <p className="mt-3 text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
-              匹配度按菜食材加主食算；米饭类主食可互换，缺主食可换家里有的。点菜看搭配，可直接加入今日。
-            </p>
-          </>
+        {hint && (
+          <p className="mt-[10px] px-[2px] text-[13px] leading-relaxed" style={{ color: "#b26a1b" }} role="status">
+            {hint}
+          </p>
         )}
-      </section>
 
-      <section aria-label="勾选冰箱食材">
+        <p className="mb-[10px] mt-[20px] px-[2px] text-[13px]" style={{ color: "var(--dim)" }}>
+          常用 · 点一下加进去
+        </p>
+        <div className="flex flex-wrap gap-[9px]" role="group" aria-label="常用食材，点按加入或移出冰箱">
+          {FRIDGE_COMMON.filter((c) => foods.some((f) => f.name === c.food && f.enabled)).map(({ label, food }) => {
+            const active = recognizedSet.has(food);
+            return (
+              <button
+                key={food}
+                type="button"
+                aria-label={`${label}${active ? "，已在冰箱，点按移出" : "，点按加入冰箱"}`}
+                aria-pressed={active}
+                onClick={() => toggleCommon(label, food)}
+                className="rounded-full text-[15px] transition-colors"
+                style={{
+                  minHeight: 38,
+                  padding: "0 18px",
+                  background: active ? "var(--ink)" : "rgba(120,120,128,0.10)",
+                  color: active ? "#ffffff" : "#3a3a3c",
+                  fontWeight: active ? 600 : 400,
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
         <button
           type="button"
-          aria-label={`${checklistOpen ? "收起" : "展开"}勾选食材，已选${fridgeNames.length}样`}
-          aria-expanded={checklistOpen}
-          onClick={() => setChecklistOpen(!checklistOpen)}
-          className="flex w-full items-center justify-between px-[2px] text-left"
-          style={{ minHeight: 36 }}
+          aria-label="推荐能做的菜"
+          onClick={recommend}
+          className="mt-[22px] flex w-full items-center justify-center rounded-full bg-[var(--ink)] text-[17px] font-semibold text-white"
+          style={{ minHeight: 56, boxShadow: "0 10px 26px rgba(0,0,0,0.18)" }}
         >
-          <span className="text-[17px] font-bold leading-[1.3]">
-            勾选食材{" "}
-            <span className="text-[13px] font-medium tabular-nums" style={{ color: "var(--dim)" }}>
-              已选 {fridgeNames.length} 样
-            </span>
-          </span>
-          <span className="flex items-center gap-1 text-[13px]" style={{ color: "var(--dim)" }}>
-            {checklistOpen ? "收起" : "展开"} <FoldChevron open={checklistOpen} />
-          </span>
+          推荐能做的菜
         </button>
-        <Collapse open={checklistOpen}>
-          <div className="pt-2">
-            <Segmented
-              ariaLabel="按区域勾选冰箱食材"
-              value={zone}
-              onChange={setZone}
-              options={CATEGORIES.map((cat) => ({
-                value: cat,
-                label: `${cat} ${enabledFoods.filter((f) => zoneOf(f.category) === cat && selected.has(f.name)).length || ""}`.trim(),
-              }))}
-            />
-            <div className="group-card mt-3 px-4 py-3.5">
-              <div className="flex flex-wrap gap-[8px]" role="group" aria-label={`${zone}食材勾选`}>
-                {zoneFoods.map((food) => {
-                  const active = selected.has(food.name);
-                  return (
-                    <button
-                      key={food.id}
-                      type="button"
-                      aria-label={`${fridgeCore(food.name)}${active ? "，已在冰箱，点按移除" : "，点按加入冰箱"}`}
-                      aria-pressed={active}
-                      onClick={() => toggle(food.name)}
-                      className="rounded-full text-[14px] transition-colors"
-                      style={{
-                        minHeight: 36,
-                        padding: "0 14px",
-                        background: active ? "var(--ink)" : "rgba(120,120,128,0.10)",
-                        color: active ? "#ffffff" : "#3a3a3c",
-                        fontWeight: active ? 600 : 400,
-                      }}
-                    >
-                      {active ? "✓ " : ""}{fridgeCore(food.name)}
-                    </button>
-                  );
-                })}
-                {zoneFoods.length === 0 && (
-                  <p className="text-[13px]" style={{ color: "var(--dim)" }}>这个区还没有启用的食材。</p>
-                )}
-              </div>
-            </div>
-          </div>
-        </Collapse>
       </section>
+
+      {recommended && (
+        <section aria-label="为你推荐" className="mt-[26px]" ref={resultRef}>
+          <div className="mb-[14px] flex items-center justify-between px-[2px]">
+            <h2 className="text-[19px] font-bold leading-[1.3]">为你推荐</h2>
+            <button
+              type="button"
+              aria-label="只看能直接做的菜"
+              aria-pressed={readyOnly}
+              onClick={() => { setReadyOnly(!readyOnly); setShownCount(10); }}
+              className="rounded-full text-[13.5px] transition-colors"
+              style={{
+                minHeight: 34,
+                padding: "0 16px",
+                background: readyOnly ? "var(--ink)" : "rgba(120,120,128,0.10)",
+                color: readyOnly ? "#ffffff" : "#3a3a3c",
+                fontWeight: readyOnly ? 600 : 400,
+              }}
+            >
+              能直接做
+            </button>
+          </div>
+          {visible.length === 0 ? (
+            <div className="group-card px-5 py-6 text-center">
+              <p className="text-[15px] font-semibold">
+                {readyOnly ? "暂时没有能直接做的菜" : "这些食材暂时配不出食谱"}
+              </p>
+              <p className="mt-1.5 text-[13px] leading-relaxed" style={{ color: "var(--dim)" }}>
+                {readyOnly
+                  ? "关掉「能直接做」，看看缺一样就能做的。"
+                  : "再加几样常见的蛋白或蔬菜试试，如鸡蛋、豆腐、鸡胸肉、西兰花。"}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-[14px]">
+              {visible.slice(0, shownCount).map(({ recipe, have, missing, stapleMissing, total, haveCount }) => {
+                const ready = missing.length === 0 && !stapleMissing;
+                return (
+                  <button
+                    key={recipe.id}
+                    type="button"
+                    aria-label={`看搭配 ${recipe.name}，已有${have.map((i) => fridgeCore(i.name)).join("、")}${ready ? "，能直接做" : `，缺${[...missing.map((i) => fridgeCore(i.name)), ...(stapleMissing ? [`主食${fridgeCore(stapleMissing.name)}`] : [])].join("、")}`}，${recipe.kcal}千卡，蛋白${Math.round(recipe.protein)}克`}
+                    onClick={() => onOpen(recipe)}
+                    className="flex w-full items-center gap-[14px] rounded-[24px] bg-white p-[14px] text-left"
+                    style={{ minHeight: 100, boxShadow: "0 8px 28px rgba(31,38,60,0.08)" }}
+                  >
+                    <RecipeTile mealType={recipe.mealType} size={72} image={recipeImage(recipe)} alt={`${recipe.name}成品菜图`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[17px] font-bold leading-snug">{recipe.name}</span>
+                      <span className="mt-[3px] block truncate text-[13px]" style={{ color: "var(--dim)" }}>
+                        已有 {have.map((i) => fridgeCore(i.name)).join(" · ")}
+                        {recipe.staple && !stapleMissing ? ` · 主食${fridgeCore(recipe.staple.name)}` : ""}
+                        {` · 匹配 ${haveCount}/${total}`}
+                      </span>
+                      <span className="mt-[8px] flex flex-wrap gap-[6px]">
+                        {ready ? (
+                          <span
+                            className="rounded-full px-[10px] py-[3px] text-[12px] font-semibold"
+                            style={{ background: "#e6f2e4", color: "#3f7a4a" }}
+                          >
+                            能直接做
+                          </span>
+                        ) : (
+                          <>
+                            {missing.map((item) => (
+                              <span
+                                key={item.name}
+                                className="rounded-full px-[10px] py-[3px] text-[12px] font-medium"
+                                style={{ background: "#fdf0dd", color: "#b26a1b" }}
+                              >
+                                缺{recipeItemLabel(item).replace(/（[^）]*）/g, "")}
+                              </span>
+                            ))}
+                            {stapleMissing && (
+                              <span
+                                className="rounded-full px-[10px] py-[3px] text-[12px] font-medium"
+                                style={{ background: "#fdf0dd", color: "#b26a1b" }}
+                              >
+                                缺主食{recipeItemLabel(stapleMissing).replace(/（[^）]*）/g, "")}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-[24px] font-bold leading-none tabular-nums">{recipe.kcal}</span>
+                      <span className="mt-[3px] block text-[11.5px]" style={{ color: "var(--dim)" }}>kcal</span>
+                      <span className="mt-[7px] block text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
+                        蛋白 {Math.round(recipe.protein)}g
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {visible.length > shownCount && (
+            <button
+              type="button"
+              aria-label={`显示更多推荐，还有${visible.length - shownCount}道`}
+              onClick={() => setShownCount((n) => n + 10)}
+              className="mt-[14px] w-full rounded-full text-[15px] font-semibold"
+              style={{ minHeight: 50, background: "rgba(120,120,128,0.10)" }}
+            >
+              显示更多（还有 {visible.length - shownCount} 道）
+            </button>
+          )}
+          <p className="mt-[18px] text-center text-[13px]" style={{ color: "var(--dim)" }}>
+            缺的食材会标出来，买齐就能做
+          </p>
+        </section>
+      )}
     </div>
   );
 }
