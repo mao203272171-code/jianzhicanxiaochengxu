@@ -5837,6 +5837,68 @@ export const Actions = {
     },
   }),
 
+  parseComboImage: defineAction({
+    description: "Recognizes fat-loss meals from uploaded images (screenshots, meal-plan tables, or dish photos) into combo drafts ready to confirm and save. Grams not written in the image are estimated for one person.",
+    request: z.object({
+      images: z
+        .array(
+          z.object({
+            dataBase64: z.string().min(1).max(6_000_000),
+            mimeType: z.enum(["image/jpeg", "image/png"]),
+          }),
+        )
+        .min(1)
+        .max(4),
+    }),
+    response: z.object({
+      combos: z.array(
+        z.object({
+          name: z.string(),
+          mealType: mealTypeEnum,
+          items: z.array(comboItemSchema),
+          unmatched: z.array(z.string()),
+        }),
+      ),
+      unmatchedLines: z.array(z.string()),
+      summary: z.string(),
+    }),
+    async handler(ctx, args) {
+      const foods = await loadFoods(ctx);
+      const foodNames = foods.map((f) => f.name).join("、");
+      const result = await ctx.inference.complete(
+        [
+          "看图片，识别里面的减脂餐，整理成可以导入套餐库的餐单文字。",
+          "图片可能是：抖音/小红书截图、整周食谱表照片、或一盘成品菜的照片。",
+          "规则：",
+          "1. 每顿饭一行，格式「周一午餐：糙米饭120g+鸡胸肉100g+西兰花200g」。图里没写星期就只写餐次，如「午餐：…」；没写餐次按内容判断早餐/午餐/晚餐/加餐，判断不了写午餐。",
+          "2. 截图和食谱表：把图里能看清的每一顿都列出来，不要漏，不要自己补图里没有的餐。图里写了克数/个数就照抄（如鸡蛋1个、玉米1根）；没写克数的按一人份减脂餐估算克数（主食熟重75–150g、肉鱼虾100–150g、蔬菜150–250g、鸡蛋1个）。",
+          "3. 成品菜照片：认出盘子里每样食物，估算一人份克数，列成一顿；认不准的不要编，只列看得清的。",
+          "4. 食材名尽量用这些名字（对得上的就用原名）：",
+          foodNames,
+          "5. 只写食材和克数，不要做法步骤、不要热量、不要解释。调味料（油盐酱醋葱姜蒜辣椒）不要列。",
+          "6. summary 用一句话说明识别到了什么；图里没有食物或看不清时 text 留空，summary 说明原因。",
+        ].join("\n"),
+        {
+          schema: z.object({
+            text: z.string().max(12000),
+            summary: z.string().max(300),
+          }),
+          images: args.images.map((image, i) => ({
+            dataBase64: image.dataBase64,
+            mimeType: image.mimeType,
+            filename: `meal-${i + 1}.${image.mimeType === "image/png" ? "png" : "jpg"}`,
+          })),
+          timeout_secs: 180,
+        },
+      );
+      if (!result.text.trim()) {
+        return { combos: [], unmatchedLines: [], summary: result.summary };
+      }
+      const parsed = parseComboTableText(result.text, foods);
+      return { ...parsed, summary: result.summary };
+    },
+  }),
+
   importCombos: defineAction({
     description: "Bulk-imports parsed combo drafts (e.g. from a pasted meal-plan table) into 我的套餐 as personal combos, skipping exact duplicates already saved.",
     request: z.object({
