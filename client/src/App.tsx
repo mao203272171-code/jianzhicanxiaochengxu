@@ -421,10 +421,20 @@ function mealPairingText(
 ): string {
   if (meal.comboName) {
     const combo = combos.find((c) => c.name === meal.comboName && c.mealType === meal.mealType);
-    // 客户自己上传的显示他起的原菜名，不改名拼配。
-    if (combo && !combo.isPreset) return combo.name;
+    // 客户自己上传的显示原菜名（三样菜名），不带星期餐次前缀。
+    if (combo && !combo.isPreset) {
+      return cleanComboDisplayName(combo.name)
+        .split("+")
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .join(" + ");
+    }
     if (combo) return comboPairingLabel(combo, recipes);
-    return meal.comboName;
+    return cleanComboDisplayName(meal.comboName)
+      .split("+")
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .join(" + ");
   }
   return meal.items.map((i) => i.name).join(" · ");
 }
@@ -3143,7 +3153,7 @@ export function App() {
       api.applyCombo({ ...args, dayIndex: comboDay, date: info.date, weekdayIndex: info.weekdayIndex }),
     onSuccess: (r, args) => {
       invalidate();
-      showToast(r.ok ? `已按你的目标缩放（${r.kcal} kcal）${args.target === "today" ? "加入今日" : "放入本周"}` : (r.missing ?? "加入失败"));
+      showToast(r.ok ? `已原样${args.target === "today" ? "加入今日" : "放入本周"}（${r.kcal} kcal）` : (r.missing ?? "加入失败"));
       if (r.ok) setTab(args.target === "today" ? "home" : "week");
     },
     onError,
@@ -3153,7 +3163,7 @@ export function App() {
       api.applyRecipe({ ...args, dayIndex: comboDay, date: info.date, weekdayIndex: info.weekdayIndex }),
     onSuccess: (r, args) => {
       invalidate();
-      showToast(r.ok ? `已按你的目标缩放（${r.kcal} kcal）${args.target === "today" ? "加入今日" : "放入本周"}` : (r.missing ?? "加入失败"));
+      showToast(r.ok ? `已原样${args.target === "today" ? "加入今日" : "放入本周"}（${r.kcal} kcal）` : (r.missing ?? "加入失败"));
       if (r.ok) {
         setRecipeDetailId(null);
         setTab(args.target === "today" ? "home" : "week");
@@ -4026,7 +4036,7 @@ export function App() {
                   </span>
                   {!poolEmpty && selectedMeals.length > 0 && remaining > goal * 0.08 && (
                     <span className="mt-[3px] block text-[12px] leading-[1.3]" style={{ color: "#6e6e73" }}>
-                      正常份量内补不满，可加一顿加餐或调低目标
+                      套餐原样排餐，不加食材改克数；可多上传几套或调低目标
                     </span>
                   )}
                 </span>
@@ -4224,10 +4234,28 @@ export function App() {
                     const expanded = expandedDay === dayIndex;
                     const isToday = dayIndex === info.weekdayIndex;
                     const dateNum = Number(addDaysKey(addDaysKey(info.date, -info.weekdayIndex), dayIndex).slice(8, 10));
-                    const mealLabels = day.meals.map((meal) => ({
-                      meal,
-                      name: meal.comboName ?? mealMainProteinName(meal),
-                    }));
+                    const mealLabels = day.meals.map((meal) => {
+                      // 客户套餐一周行露蛋白菜名（煮鸡蛋/凉拌鸡丝/
+                      // 去皮鸡腿），整套三样名太长会截断；系统套餐
+                      // 露菜名。都与套餐库对得上。
+                      const combo = meal.comboName
+                        ? combos.find((c) => c.name === meal.comboName && c.mealType === meal.mealType)
+                        : undefined;
+                      const proteinItem = combo
+                        ? combo.items
+                            .filter((i) => i.state === "normal" && zoneOf(i.category) === "蛋白质")
+                            .sort((a, b) => b.protein - a.protein)[0]
+                        : undefined;
+                      return {
+                        meal,
+                        name:
+                          combo && !combo.isPreset
+                            ? (proteinItem?.label ?? mealMainProteinName(meal))
+                            : meal.comboName
+                              ? cleanComboDisplayName(meal.comboName)
+                              : mealMainProteinName(meal),
+                      };
+                    });
                     const daySummary = mealLabels
                       .map(({ meal, name }) => `${MEAL_LABEL[meal.mealType as MealType]}${name}`)
                       .join("，");
@@ -5384,6 +5412,7 @@ export function App() {
         <RecipeDetailSheet
           key={recipeDetail.id}
           recipe={recipeDetail}
+          imageOverride={recipeDetailCombo ? comboImageSrc(recipeDetailCombo, recipes) : undefined}
           inCombos={recipeDetailCombo !== null || recipeInCombos(recipeDetail)}
           busy={applyRecipe.isPending || favoriteRecipe.isPending || applyCombo.isPending || deleteSystemRecipe.isPending || deleteCombo.isPending}
           deleteLabel={recipeDetailCombo ? "删除这道我的食谱" : "删除这道系统食谱"}
@@ -7281,10 +7310,34 @@ function RecipeTile({ mealType, size = 60, image, alt = "" }: { mealType: MealTy
   );
 }
 
-/** 成品菜实拍图：439 道每道一张真实成品图（见 recipeImages.ts）。
- * 自建套餐没有对应食谱时返回 undefined，显示图标占位，不拿示意图冒充。 */
+/** 成品菜实拍图：439 道每道一张真实成品图（见 recipeImages.ts）。 */
 function recipeImage(recipe: Recipe): string | undefined {
   return RECIPE_IMAGES[recipe.id];
+}
+
+/** 自动配图根据食物（2026-12-28 用户定）：服务端按套餐食材与
+ * 菜名匹配好的图（食谱成品图或早餐加餐实拍图），客户套餐
+ * 不再灰色占位。 */
+function comboAutoImage(combo: Combo): string | undefined {
+  const key = combo.autoImageKey;
+  if (!key) return undefined;
+  if (key.startsWith("recipe:")) return RECIPE_IMAGES[key.slice("recipe:".length)];
+  if (key.startsWith("combo:")) return COMBO_IMAGES[key.slice("combo:".length)];
+  return undefined;
+}
+
+/** 套餐图：对应食谱成品图优先，其次同名食谱图、系统图，
+ * 最后按食物自动配的图。 */
+function comboImageSrc(combo: Combo, recipes: Recipe[]): string | undefined {
+  const recipe = recipeForCombo(recipes, combo);
+  const byName = recipes.find((r) => r.name === combo.name);
+  return (
+    (recipe ? recipeImage(recipe) : undefined) ??
+    (byName ? recipeImage(byName) : undefined) ??
+    (combo.imageRecipeId ? RECIPE_IMAGES[combo.imageRecipeId] : undefined) ??
+    COMBO_IMAGES[`${combo.mealType}:${combo.name}`] ??
+    comboAutoImage(combo)
+  );
 }
 
 /** 食谱归类去重：每道只归一个主分类，分类计数相加等于食谱总数，不重复出现。
@@ -7920,7 +7973,7 @@ function FridgeView({
                   return (
                     <section key={combo.id} className="group-card" aria-label={`冰箱推荐套餐 ${combo.name}`}>
                       <div className="flex gap-3 px-3.5 pt-3">
-                        <RecipeTile mealType={meal} size={60} image={(recipe ? recipeImage(recipe) : undefined) ?? (combo.imageRecipeId ? RECIPE_IMAGES[combo.imageRecipeId] : undefined)} alt={recipe ? `${recipe.name}成品菜图` : ""} />
+                        <RecipeTile mealType={meal} size={60} image={comboImageSrc(combo, recipes)} alt={recipe ? `${recipe.name}成品菜图` : `${combo.name}成品图`} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start gap-2">
                             <button
@@ -8076,6 +8129,7 @@ function FridgeView({
 
 function RecipeDetailSheet({
   recipe,
+  imageOverride,
   inCombos,
   busy,
   onClose,
@@ -8086,6 +8140,8 @@ function RecipeDetailSheet({
   deleteLabel = "删除这道系统食谱",
 }: {
   recipe: Recipe;
+  /** 客户套餐详情按食物自动配的图（无对应食谱图时用）。 */
+  imageOverride?: string;
   inCombos: boolean;
   busy: boolean;
   onClose: () => void;
@@ -8097,7 +8153,7 @@ function RecipeDetailSheet({
   deleteLabel?: string;
 }) {
   const unavailable = recipe.unavailableReason;
-  const image = recipeImage(recipe);
+  const image = recipeImage(recipe) ?? imageOverride;
   return (
     <Sheet title="食谱搭配" leftLabel="关闭" dirty={false} onClose={onClose}>
       {image && (
@@ -8683,7 +8739,22 @@ function isOneDishRecipe(recipe: Recipe | null): boolean {
 function comboMissingSlots(combo: Combo, foods: Food[], recipes: Recipe[] = []): string[] {
   const active = combo.items.filter((i) => i.state === "normal");
   const meal = combo.mealType as MealType;
-  if (meal === "snack") return active.length === 1 ? [] : ["加餐只选1种"];
+  if (meal === "snack") return active.length >= 1 ? [] : ["加餐食物"];
+  // 客户自己上传的套餐原样排餐、不补齐（2026-12-28 用户定）：
+  // 只看三样齐不齐——主食、蛋白、蔬果都在就不报缺。食谱表里
+  // 清炒绿豆芽、水煮生菜本身就是蔬菜样，不能因为菜名里带
+  // 豆芽/生菜就误报「还缺另配蔬菜」。
+  if (!combo.isPreset) {
+    const zoneOfItem = (i: ComboItem) => {
+      const food = (i.foodId !== null ? foods.find((f) => f.id === i.foodId) : undefined) ?? foods.find((f) => f.name === i.name);
+      return zoneOf(food?.category ?? i.category);
+    };
+    const missing: string[] = [];
+    if (!active.some((i) => zoneOfItem(i) === "主食")) missing.push("主食");
+    if (!active.some((i) => zoneOfItem(i) === "蛋白质")) missing.push("蛋白质");
+    if (!active.some((i) => zoneOfItem(i) === "蔬菜")) missing.push("蔬菜水果");
+    return missing;
+  }
   if (isOneDishRecipe(recipeForCombo(recipes, combo))) return active.length >= 1 ? [] : ["菜本身"];
   const zoneOfItem = (i: ComboItem) => {
     const food = (i.foodId !== null ? foods.find((f) => f.id === i.foodId) : undefined) ?? foods.find((f) => f.name === i.name);
@@ -8825,14 +8896,31 @@ function sideVegDishName(name: string): string {
   return SIDE_VEG_DISH[base] ?? `清炒${base}`;
 }
 
+/** 套餐名去掉星期/餐次前缀显示（周一这种识别词不需要）。 */
+function cleanComboDisplayName(name: string): string {
+  return name
+    .replace(
+      /^(?:周[一二三四五六日天]|星期[一二三四五六日天]|第[一二三四五六七1-7]天|[Dd]ay\s*[1-7])\s*(?:早餐|午餐|晚餐|加餐)?\s*[·:：]?\s*/,
+      "",
+    )
+    .replace(/^(?:早餐|午餐|晚餐|加餐)\s*[·:：]\s*/, "")
+    .trim();
+}
+
 function comboPairingLabel(combo: Combo, recipes: Recipe[] = []): string {
   const meal = combo.mealType as MealType;
+  // 客户上传的套餐名本身就是三样菜名（糙米饭+凉拌鸡丝+
+  // 清炒绿豆芽），原样显示，不再拿套餐名当蛋白菜名拼一遍。
+  const displayName = cleanComboDisplayName(combo.name);
+  if (!combo.isPreset && displayName.includes("+")) {
+    return displayName.split("+").map((p) => p.trim()).filter(Boolean).join(" + ");
+  }
   const clean = (name: string): string => {
     let n = name.replace(/（[^）]*）/g, "").trim();
     if (n === "全麦面包" && meal === "breakfast") n = "全麦吐司";
     else if (n === "燕麦片") n = "燕麦";
     else if (n === "圣女果") n = "小番茄";
-    else if (n === "鸡蛋" && meal === "breakfast") n = combo.name.includes("蒸蛋") ? "蒸蛋" : "水煮蛋";
+    else if (n === "鸡蛋" && meal === "breakfast") n = displayName.includes("蒸蛋") ? "蒸蛋" : "水煮蛋";
     else if (n === "无糖酸奶") n = "酸奶";
     else if (n === "低脂牛奶") n = "牛奶";
     else if (n === "鸡胸肉") n = "鸡胸";
@@ -8840,7 +8928,7 @@ function comboPairingLabel(combo: Combo, recipes: Recipe[] = []): string {
     return n;
   };
   const active = combo.items.filter((i) => i.state === "normal");
-  if (active.length === 0 || meal === "snack") return combo.name;
+  if (active.length === 0 || meal === "snack") return displayName;
   const stapleItem =
     active.filter((i) => zoneOf(i.category) === "主食").sort((a, b) => b.grams - a.grams)[0] ?? null;
   if (meal === "breakfast") {
@@ -8848,11 +8936,11 @@ function comboPairingLabel(combo: Combo, recipes: Recipe[] = []): string {
     // 番茄鸡蛋饼/番茄鸡蛋荞麦面是成品菜，保留菜名作蛋白位，
     // 第三样是另配的瓜果。
     const sideVeg =
-      active.find((i) => zoneOf(i.category) === "蔬菜" && !combo.name.includes(clean(i.name))) ?? null;
-    if ((combo.name === "番茄鸡蛋饼" || combo.name === "菠菜鸡蛋饼") && stapleItem && sideVeg) {
-      return [clean(stapleItem.name), combo.name, clean(sideVeg.name)].join(" + ");
+      active.find((i) => zoneOf(i.category) === "蔬菜" && !displayName.includes(clean(i.name))) ?? null;
+    if ((displayName === "番茄鸡蛋饼" || displayName === "菠菜鸡蛋饼") && stapleItem && sideVeg) {
+      return [clean(stapleItem.name), displayName, clean(sideVeg.name)].join(" + ");
     }
-    if (combo.name === "番茄鸡蛋荞麦面" && stapleItem && sideVeg) {
+    if (displayName === "番茄鸡蛋荞麦面" && stapleItem && sideVeg) {
       return [clean(stapleItem.name), "番茄炒蛋", clean(sideVeg.name)].join(" + ");
     }
     const proteinItem =
@@ -8871,13 +8959,13 @@ function comboPairingLabel(combo: Combo, recipes: Recipe[] = []): string {
           : null,
       vegItem ? clean(vegItem.name) : null,
     ].filter((p): p is string => p !== null);
-    return parts.length > 0 ? parts.join(" + ") : combo.name;
+    return parts.length > 0 ? parts.join(" + ") : displayName;
   }
   const recipe = recipeForCombo(recipes, combo);
   // 一个菜就够：汤/炒饭/一锅焖菜只写菜本身。
-  if (isOneDishRecipe(recipe)) return recipe?.name ?? combo.name;
-  const dishRaw = (recipe?.name ?? combo.name).trim();
-  if (!dishRaw) return combo.name;
+  if (isOneDishRecipe(recipe)) return recipe?.name ?? displayName;
+  const dishRaw = (recipe?.name ?? displayName).trim();
+  if (!dishRaw) return displayName;
   // 菜名已含主食时去掉主食部分，保证固定三种菜名不重复。
   const dish = dishNameWithoutStaple(dishRaw, stapleItem?.name ?? null) || dishRaw;
   const dishNames = new Set((recipe?.dishItems ?? []).map((i) => i.name));
@@ -9043,20 +9131,13 @@ function ComboList({
           const open = expanded === combo.id;
           const unavailable = comboUnavailableReason(combo, foods);
           const missing = comboMissingSlots(combo, foods, recipes);
-          // 客户自己上传的菜缺样不挡：加入/生成时自动补齐主食和蔬菜。
+          // 客户自己上传的菜缺样不挡：加入/生成都按套餐原样，不补齐。
           const blocked = unavailable !== null || (combo.isPreset && missing.length > 0);
           const meal = combo.mealType as MealType;
           const recipe = recipeForCombo(recipes, combo);
-          // 实物图：对应食谱成品图优先；午餐汤类食谱在晚餐时按菜名找图；
-          // 早餐/加餐套餐用专用实拍图（comboImages.ts）；自建套餐无图占位。
-          const image =
-            (recipe ? recipeImage(recipe) : undefined) ??
-            (() => {
-              const byName = recipes.find((r) => r.name === combo.name);
-              return byName ? recipeImage(byName) : undefined;
-            })() ??
-            (combo.imageRecipeId ? RECIPE_IMAGES[combo.imageRecipeId] : undefined) ??
-            COMBO_IMAGES[`${meal}:${combo.name}`];
+          // 实物图：对应食谱成品图优先；没有对应食谱的客户套餐
+          // 按食物自动配图（comboImageSrc）。
+          const image = comboImageSrc(combo, recipes);
           const pairing = comboPairingLabel(combo, recipes);
           return (
             <section
@@ -9123,7 +9204,7 @@ function ComboList({
                     >
                       {combo.isPreset
                         ? `还缺${missing.join("、")}，补齐后才能加入`
-                        : `还缺${missing.join("、")}，加入和生成时自动补齐`}
+                        : `还缺${missing.join("、")}，加入后按套餐原样排餐`}
                     </p>
                   )}
                   <div className="mt-[8px] flex items-center gap-2">
@@ -9224,7 +9305,7 @@ function ComboList({
                         ? `这套暂不可用：${unavailable}。先在食材库启用，或把这样食材替换/恢复；在此之前不会被推荐或生成。`
                         : combo.isPreset
                           ? `这套还缺${missing.join("、")}：划掉/标买不到后要用同类替换或恢复，按固定公式补齐碳水+蛋白成品菜+蔬菜（午晚餐须含肉鱼虾），才能加入今日/一周、被抽一顿和冰箱推荐。`
-                          : `这套还缺${missing.join("、")}：不用改，加入今日/一周生成时会自动补齐主食和蔬菜，你上传的菜本身保留原样。`}
+                          : `这套还缺${missing.join("、")}：加入今日/一周生成都按套餐原样排餐，不加食材不改克数；想补齐就在这里调整套餐本身。`}
                     </p>
                   )}
                   <div className="mt-3 grid grid-cols-2 gap-2.5">
@@ -9953,7 +10034,7 @@ function ComboSheet({
       setTableDrafts([]);
       setNote(
         summary ||
-          `没识别出套餐${result.unmatchedLines.length > 0 ? `：${result.unmatchedLines.slice(0, 3).join("；")}` : ""}。试试一行一餐，如「周一午餐：糙米饭一拳+鸡胸肉一掌心+西兰花一捧」`,
+          `没识别出套餐${result.unmatchedLines.length > 0 ? `：${result.unmatchedLines.slice(0, 3).join("；")}` : ""}。试试一行一餐，如「午餐：糙米饭60g+凉拌鸡丝160g+清炒绿豆芽250g」`,
       );
       return;
     }
@@ -10132,7 +10213,7 @@ function ComboSheet({
               {...FIELDS.parseComboTable.text}
               value={paste}
               onChange={(e) => setPaste(e.target.value)}
-              placeholder={"粘贴文字自动识别：一套食材，\n或整周食谱表一次导入多套\n\n比如：糙米饭120g+香煎鸡胸100g+西兰花200g\n或食谱表：\n周一早餐：玉米1根+鸡蛋1个+黄瓜150g\n周一午餐：糙米饭一拳+鸡胸肉一掌心+西兰花一捧"}
+              placeholder={"粘贴文字自动识别：一套食材，\n或整周食谱表一次导入多套\n\n比如：糙米饭120g+香煎鸡胸100g+西兰花200g\n或食谱表：\n早餐：煮玉米1根+煮鸡蛋1个+水果黄瓜1根\n午餐：糙米饭60g+凉拌鸡丝160g+清炒绿豆芽250g"}
               rows={8}
               className="mt-3 w-full resize-none rounded-[20px] px-4 py-4 text-[15px] leading-relaxed"
               style={{ background: "rgba(120,120,128,0.08)" }}
@@ -10295,7 +10376,7 @@ function ComboSheet({
                 options={(Object.keys(MEAL_LABEL) as MealType[]).map((t) => ({ value: t, label: MEAL_LABEL[t] }))}
               />
               <p className="text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
-                一套 = 这一顿全部食物，固定公式：优质碳水 + 优质蛋白成品菜 + 膳食纤维蔬菜（211），午晚餐蛋白须含肉鱼虾、鸡蛋豆腐不能单独当蛋白；加餐选1种。缺样时列表会标出来，补齐后才能加入和被推荐。
+                一套 = 这一顿全部食物，固定公式：优质碳水 + 优质蛋白成品菜 + 膳食纤维蔬菜（211），午晚餐蛋白须含肉鱼虾、鸡蛋豆腐不能单独当蛋白；加餐选1种。缺样时列表会标出来；加入和生成都按套餐原样，不加食材不改克数。
               </p>
 
               {items.length > 0 && (

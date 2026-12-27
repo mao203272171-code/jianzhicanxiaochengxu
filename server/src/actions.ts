@@ -91,6 +91,10 @@ type Today = z.infer<typeof todaySchema>;
 const comboItemSchema = z.object({
   foodId: z.number().nullable(),
   name: z.string().trim().min(1).max(30),
+  // 识别/上传时这道菜的原名（如凉拌鸡丝、清炒绿豆芽、去皮鸡腿）：
+  // name 是匹配到的食材库食材，label 保留客户写的菜名，显示与
+  // 自动配图都按 label，不把菜名改成光食材名。
+  label: z.string().trim().min(1).max(30).optional(),
   category: z.string().max(20),
   grams: z.number().positive().max(5000),
   kcal: z.number().min(0).max(20000),
@@ -112,6 +116,10 @@ const comboSchema = z.object({
   // 对应系统食谱 id（成品图用）：只导入套餐、没导入食谱时，
   // 套餐列表仍能显示这道菜的实物图；自建套餐无对应为 null。
   imageRecipeId: z.string().nullable(),
+  // 自动配图（2026-12-28 用户定：根据食物配图）：客户套餐没有
+  // 对应食谱时，按食材/菜名从食谱成品图与早餐加餐实拍图里匹配
+  // 最接近的一张。"recipe:<id>" 或 "combo:<餐次>:<图名>"。
+  autoImageKey: z.string().nullable(),
   kcal: z.number(),
   protein: z.number(),
 });
@@ -1353,9 +1361,8 @@ function drawMeal(
   lockedIds: number[] = [],
   combos: Combo[] = [],
   avoidSignature = "",
-  // 抽一顿 is a standalone meal idea: weekly repeat counts only nudge the
-  // choice instead of shrinking the pool to whatever is under the cap.
-  softUsage = false,
+  // 重复次数只影响打分、不缩小候选池（套餐少时允许重复）。
+  _softUsage = false,
   // 整天生成时传入当天已用食材与最近几顿权重：科学搭配同日不
   // 重复，余量优先靠最近权重把买多的排进下一顿/第二天。
   opts: {
@@ -1364,259 +1371,82 @@ function drawMeal(
     recentWeights?: Map<number, number>;
   } = {},
 ): DrawResult {
-  const target = mealBudget(settings, mealType);
   const dayUsed = opts.dayUsed;
   const recentWeights = opts.recentWeights ?? new Map<number, number>();
-  // 联动套餐库（2026-12-27 用户定）：一周/今日/抽一顿全部从全拼
-  // 套餐里抽整套，不再食材拼凑。套餐本身已是固定公式（碳水+肉蛋白
-  // 成品菜+另配蔬菜，午晚顿顿有肉、早餐瓜果、加餐选 1 种），
-  // comboEligible 再守完整性/可用/不爱吃/买不到/忌口。锁定食材时
-  // 只抽含全部锁定食材的套餐。候选先按搭配模式预排（科学轮换/
-  // 余量复用，见 comboScore），保证最该选的套餐一定被评估，再
-  // 混入少量随机候选轮换；抽一顿也按本周已用食材打分（只不
-  // 硬卡重复上限）。重复上限把候选抽干时放宽上限再抽。实在没有
-  // 可用套餐（全被停用等）才落回下方食材混搭兜底。
-  if (combos.length > 0) {
+  // 只从套餐原样随机（2026-12-28 用户定）：今日/一周/抽一顿只能
+  // 从套餐库随机组合，套餐里有什么、多少克就排什么，不系统拼凑、
+  // 不加食材、不改克数。客户自己上传的套餐优先：这一餐有客户
+  // 套餐就只从客户套餐里抽，系统套餐只补客户没有的餐次（且须
+  // 已导入）。套餐少时允许重复出现（只有一套就天天这一套），
+  // 重复上限/与昨天相同只作打分惩罚，绝不把唯一套餐排除后落回
+  // 食材拼凑。没有可用套餐就明说缺什么，不凑一顿出来。
+  {
     const lockedNames = new Set(
       lockedIds
         .map((id) => foods.find((f) => f.id === id)?.name)
         .filter((n): n is string => Boolean(n)),
     );
-    const stats = usageStatsOf(foods, usage);
-    const tiers: Map<number, number>[] = softUsage ? [new Map()] : [usage, new Map()];
-    for (const tierUsage of tiers) {
-      const pool = combos.filter(
-        (c) =>
-          c.mealType === mealType &&
-          comboEligible(c, foods, settings, tierUsage) &&
-          [...lockedNames].every((n) =>
-            c.items.some((i) => i.state === "normal" && i.name === n),
-          ),
-      );
-      if (pool.length === 0) continue;
-      // 预评分用补足到 211 上限后的真实餐单热量，不用套餐存量克数
-      // （存量午餐中位约 362kcal，补足后约 500，旧口径把能贴合预算
-      // 的套餐排在了后面）。
-      const preScored = pool
-        .flatMap((c) => {
-          const meal = comboToMeal(c, foods, settings);
-          if (!meal) return [];
-          let pre =
-            comboScore(meal.items, meal, foods, settings, mealType, usage, stats, recentWeights, dayUsed) +
-            Math.random() * 0.05;
-          // 客户自己上传的优先进一周随机组合，系统套餐补轮换。
-          if (!c.isPreset) pre -= 0.4;
-          if (opts.avoidComboNames?.has(c.name)) pre += 5;
-          return [{ combo: c, meal, pre }];
-        })
-        .sort((a, b) => a.pre - b.pre);
-      const candidates = [
-        ...preScored.slice(0, 70),
-        ...preScored.slice(70).sort(() => Math.random() - 0.5).slice(0, 10),
-      ];
-      let bestCombo: { meal: Meal; score: number } | null = null;
-      for (const { combo: chosen, meal } of candidates) {
-        if (avoidSignature && mealSignature(meal.items) === avoidSignature) continue;
-        let score = comboScore(
-          meal.items, meal, foods, settings, mealType, usage, stats, recentWeights, dayUsed,
-        );
-        if (!chosen.isPreset) score -= 0.4;
-        // 一周内同一套餐不重复出现（候选几百套，足够轮换）。
-        if (opts.avoidComboNames?.has(chosen.name)) score += 5;
-        score += Math.random() * (settings.pairingMode === "science" ? 0.07 : 0.045);
-        if (!bestCombo || score < bestCombo.score) bestCombo = { meal, score };
+    const mealCombos = combos.filter((c) => c.mealType === mealType);
+    const customerCombos = mealCombos.filter((c) => !c.isPreset);
+    const source = customerCombos.length > 0 ? customerCombos : mealCombos;
+    const pool = source.filter(
+      (c) =>
+        comboEligible(c, foods, settings, usage) &&
+        [...lockedNames].every((n) =>
+          c.items.some((i) => i.state === "normal" && i.name === n),
+        ),
+    );
+    if (pool.length === 0) {
+      const mealLabel = MEAL_LABEL_ZH[mealType];
+      if (mealCombos.length === 0) {
+        return {
+          meal: null,
+          missing: `还没有${mealLabel}套餐，先上传你的减脂餐或导入系统套餐，今日、一周和抽一顿只从套餐里随机组合。`,
+        };
       }
-      if (bestCombo) return { meal: bestCombo.meal, missing: null };
-    }
-  }
-  const slots = slotsFor(mealType);
-  // 餐盘结构：早午晚每餐固定 3 样、加餐 2 样，三餐同日不重复即
-  // 一天 9 种；毛豆永不作唯一主蛋白。每一位都是必需位，库里缺类
-  // 时明确提示缺什么，不凑半餐。
-  const optionalFrom = slots.length;
-  // Locked foods are always kept, even when their category has no slot in
-  // this meal (e.g. 黄瓜 locked at breakfast from a combo).
-  const locked: Food[] = [];
-  for (const id of lockedIds) {
-    const food = foods.find((f) => f.id === id);
-    if (food && !locked.some((f) => f.id === id)) locked.push(food);
-  }
-  const covered = new Set<number>();
-  for (const food of locked) {
-    const idx = slots.findIndex((cats, i) => !covered.has(i) && cats.includes(food.category));
-    if (idx >= 0) covered.add(idx);
-  }
-  const pools = slots.map((cats, i) => {
-    let pool = eligible(foods, settings, mealType, cats);
-    // The protein slot only takes proteins that can carry the meal.
-    if (mealType !== "snack" && i === 1) {
-      const quality = pool.filter((f) => isMainProtein(f, mealType));
-      if (quality.length > 0) pool = quality;
-    }
-    // 午晚蔬菜位不拿水果凑（牛油果排了午餐也不占蔬菜位）。
-    if ((mealType === "lunch" || mealType === "dinner") && i === 2) {
-      const vegOnly = pool.filter((f) => !isFruit(f.name));
-      if (vegOnly.length > 0) pool = vegOnly;
-    }
-    // 小份配菜/干货（紫菜银耳虾米粉丝饺子皮等）不占一餐的主食/蛋白/
-    // 蔬菜位，只在食谱与套餐里搭配出现；库里实在没别的才放行。
-    const SIDE_ONLY = ["紫菜", "银耳", "虫草花", "香椿", "百合", "柠檬", "虾米", "火腿", "粉丝", "饺子皮", "魔芋结"];
-    const mains = pool.filter((f) => !SIDE_ONLY.some((key) => f.name.includes(key)));
-    if (mains.length > 0) pool = mains;
-    return pool;
-  });
-  const missingCats: string[] = [];
-  pools.forEach((pool, i) => {
-    if (i >= optionalFrom) return; // optional extra dishes
-    if (!covered.has(i) && pool.length === 0) missingCats.push((slots[i] ?? []).join("/"));
-  });
-  if (missingCats.length > 0) {
-    return { meal: null, missing: `食物库里缺少可用的「${missingCats.join("、")}」，先去食物库添加或启用一些，再来抽。` };
-  }
-
-  let best: { items: MealItem[]; score: number } | null = null;
-  for (let attempt = 0; attempt < 240; attempt++) {
-    const combo: Food[] = [...locked];
-    const usedIds = new Set<number>(locked.map((f) => f.id));
-    let ok = true;
-    for (let i = 0; i < slots.length; i++) {
-      if (covered.has(i)) continue;
-      let pool = (pools[i] ?? []).filter((f) => !usedIds.has(f.id));
-      // Optional extra dishes simply drop out when nothing is left.
-      if (pool.length === 0 && i >= optionalFrom) continue;
-      // Real-meal structure guards, each with a fallback when the library
-      // offers nothing else: no bean-on-bean, at most one cold side dish,
-      // no two drinks, at most one nut portion and two fruits per meal.
-      const guard = (keep: (f: Food) => boolean) => {
-        const filtered = pool.filter(keep);
-        if (filtered.length > 0) pool = filtered;
+      if (lockedNames.size > 0) {
+        return {
+          meal: null,
+          missing: `你的${mealLabel}套餐里没有含「${[...lockedNames].join("、")}」的套餐，先解锁或上传含它的套餐。`,
+        };
+      }
+      return {
+        meal: null,
+        missing: `${mealLabel}套餐暂时都不可用（食材已删/停用，或标了不爱吃、买不到），先在食物库处理一下。`,
       };
-      if (combo.some((f) => isBeanish(f.name))) guard((f) => !isBeanish(f.name));
-      if (combo.some((f) => isColdSide(f))) guard((f) => !isColdSide(f));
-      // 避坑：已有主食（含土豆/玉米/南瓜等主食类蔬菜）不再叠第二份主食；
-      // 酱料、即食/代餐/蛋白粉不进午晚餐推荐（库里实在没别的才放行）。
-      if (combo.some((f) => f.category === "主食")) guard((f) => f.category !== "主食");
-      guard((f) => !isSauce(f.name));
-      if (mealType !== "snack") {
-        guard((f) => !isInstantSubstitute(f.name));
-      }
-      if (combo.some((f) => isDairyDrink(f.name))) guard((f) => !isDairyDrink(f.name));
-      if (combo.some((f) => f.category === "坚果")) guard((f) => f.category !== "坚果");
-      if (combo.filter((f) => isFruit(f.name)).length >= 2) guard((f) => !isFruit(f.name));
-      // 科学搭配同日不重复：当天其他餐已用的食材先排除（无替代
-      // 时才放行）。余量优先不排除——下一顿正是要先用掉买多的。
-      if (settings.pairingMode === "science" && dayUsed && dayUsed.size > 0) {
-        guard((f) => !dayUsed.has(f.id));
-      }
-      // Respect the weekly repeat cap when alternatives exist; when every
-      // option is already at the cap, take the least-used ones.
-      const underCap = softUsage ? [] : pool.filter((f) => (usage.get(f.id) ?? 0) < repeatCap(settings));
-      if (underCap.length > 0) {
-        pool = underCap;
-      } else if (!softUsage && pool.length > 0) {
-        const minUsed = Math.min(...pool.map((f) => usage.get(f.id) ?? 0));
-        pool = pool.filter((f) => (usage.get(f.id) ?? 0) === minUsed);
-      }
-      const chosen = pickFood(pool, usage, settings);
-      if (!chosen) {
-        ok = false;
-        break;
-      }
-      combo.push(chosen);
-      usedIds.add(chosen.id);
     }
-    if (!ok) continue;
-    const items = scaleCombo(combo, target, settings, mealType);
-    const t = totalsOf(items);
-    let score = Math.abs(t.kcal - target) / target;
-    // Protein must reach the meal floor; falling short is heavily penalized
-    // so weak-protein plates (tofu alone, egg alone) lose to real ones.
-    if (mealType !== "snack") {
-      const floor = proteinFloor(target, mealType);
-      if (t.protein < floor) score += ((floor - t.protein) / floor) * 2;
+    const stats = usageStatsOf(foods, usage);
+    const preScored = pool
+      .flatMap((c) => {
+        const meal = comboToMeal(c, foods, settings);
+        if (!meal) return [];
+        let pre =
+          comboScore(meal.items, meal, foods, settings, mealType, usage, stats, recentWeights, dayUsed) +
+          Math.random() * 0.05;
+        if (opts.avoidComboNames?.has(c.name)) pre += 5;
+        if (avoidSignature && mealSignature(meal.items) === avoidSignature) pre += 5;
+        return [{ combo: c, meal, pre }];
+      })
+      .sort((a, b) => a.pre - b.pre);
+    const candidates = [
+      ...preScored.slice(0, 70),
+      ...preScored.slice(70).sort(() => Math.random() - 0.5).slice(0, 10),
+    ];
+    let bestCombo: { meal: Meal; score: number } | null = null;
+    for (const { combo: chosen, meal } of candidates) {
+      let score = comboScore(
+        meal.items, meal, foods, settings, mealType, usage, stats, recentWeights, dayUsed,
+      );
+      // 一周内同一套餐尽量不重复、与上一顿尽量不同；候选只有
+      // 一套时惩罚再大也还是它，不拼凑别的餐。
+      if (opts.avoidComboNames?.has(chosen.name)) score += 5;
+      if (avoidSignature && mealSignature(meal.items) === avoidSignature) score += 5;
+      score += Math.random() * (settings.pairingMode === "science" ? 0.07 : 0.045);
+      if (!bestCombo || score < bestCombo.score) bestCombo = { meal, score };
     }
-    const vegItems = combo.filter((f) => f.category === "蔬菜" && !isFruit(f.name));
-    // Bean stacking that slipped through a fallback still loses.
-    const beanCount = combo.filter((f) => isBeanish(f.name)).length;
-    if (beanCount > 1) score += 0.3 * (beanCount - 1);
-    // 避坑校验（热门结构 × 指南）：主食只一份（土豆玉米南瓜算主食）、
-    // 午晚餐不无主食（选低碳才放宽）、酱料/即食代餐不替代正餐、
-    // 蔬菜不能全是生冷轻食样。
-    if (mealType !== "snack") {
-      const stapleCount = combo.filter((f) => f.category === "主食").length;
-      if (stapleCount > 1) score += 0.35 * (stapleCount - 1);
-      if (stapleCount === 0) score += settings.preference === "lowCarb" ? 0.12 : 0.5;
-      if (combo.some((f) => isSauce(f.name))) score += 0.25;
-      if (combo.some((f) => isInstantSubstitute(f.name))) {
-        score += 0.25;
-      }
-    }
-    // 科学搭配校验（营养报告）：纤维每餐约 ≥8g（早餐 ≥6g）、脂肪占比
-    // 不超过约 35%、精制主食不单独大份、深色蔬菜优先。
-    if (mealType !== "snack") {
-      const fiberTarget = mealType === "breakfast" ? 6 : 8;
-      if (t.fiber < fiberTarget) score += ((fiberTarget - t.fiber) / fiberTarget) * 0.35;
-      const fatRatio = t.kcal > 0 ? (t.fat * 9) / t.kcal : 0;
-      if (fatRatio > 0.35) score += (fatRatio - 0.35) * 1.5;
-      if (combo.some((f) => f.name === "白米饭")) score += 0.025;
-      if (vegItems.length > 0 && !vegItems.some((f) => isDarkVeg(f.name))) score += 0.04;
-      // 一周轮换：鱼虾每周 ≥2 次、红肉控频。usage 是本周已用次数。
-      let fishUsed = 0;
-      let redUsed = 0;
-      for (const [id, count] of usage) {
-        const used = foods.find((f) => f.id === id);
-        if (!used) continue;
-        if (isFishOrShrimp(used.name, used.tags)) fishUsed += count;
-        if (isRedMeat(used.name, used.tags)) redUsed += count;
-      }
-      if (fishUsed < 2 && combo.some((f) => isFishOrShrimp(f.name, f.tags))) score -= 0.03;
-      if (redUsed >= 4 && combo.some((f) => isRedMeat(f.name, f.tags))) score += 0.06;
-    }
-    if (settings.preference === "highProtein") {
-      const proteinRatio = t.kcal > 0 ? (t.protein * 4) / t.kcal : 0;
-      score += Math.max(0, 0.35 - proteinRatio) * 1.2;
-    }
-    if (settings.preference === "lowCarb") {
-      const carbRatio = t.kcal > 0 ? (t.carbs * 4) / t.kcal : 0;
-      score += Math.max(0, carbRatio - 0.3) * 1.2;
-    }
-    // Penalize repeats beyond the cap and identical combos get variety via randomness.
-    for (const f of combo) {
-      const used = usage.get(f.id) ?? 0;
-      if (used >= repeatCap(settings)) {
-        score += softUsage ? 0.03 : 0.25 * (used - repeatCap(settings) + 1);
-      }
-      // 余量优先：复用已买食材加分（易坏类更多），新开一种轻微扣分；
-      // 蛋白/纤维/热量惩罚量级更大，底线不被复用冲掉。
-      if (settings.pairingMode === "leftover" && !softUsage) {
-        if (used > 0) score -= f.category === "蔬菜" || f.category === "蛋白质" ? 0.09 : 0.045;
-        else if (usage.size > 0) score += 0.02;
-      }
-    }
-    // 毛豆 is a side, not a vegetable substitute; eggs carry lunch/dinner
-    // only occasionally. Both lose a little to fuller plates.
-    if (combo.some((f) => f.name.includes("毛豆"))) score += 0.04;
-    if (
-      (mealType === "lunch" || mealType === "dinner") &&
-      combo.some((f) => f.category === "蛋白质" && f.name.includes("鸡蛋"))
-    ) {
-      score += 0.03;
-    }
-    if (settings.pairingMode === "science" && dayUsed) {
-      for (const f of combo) if (dayUsed.has(f.id)) score += 0.6;
-    }
-    if (avoidSignature && mealSignature(items) === avoidSignature) score += 10;
-    // Enough jitter that re-draws rotate among good plates instead of
-    // always landing on the single lowest-deviation combination.
-    score += Math.random() * 0.09;
-    if (!best || score < best.score) best = { items, score };
-    if (score < 0.03 && (mealType === "snack" || t.protein >= proteinFloor(target, mealType))) break;
+    if (bestCombo) return { meal: bestCombo.meal, missing: null };
+    return { meal: null, missing: `还没有可用的${MEAL_LABEL_ZH[mealType]}套餐，先上传你的减脂餐或导入系统套餐。` };
   }
-  if (!best) {
-    return { meal: null, missing: "这次没凑出一顿完整的搭配，试试放宽忌口或往食物库里多加几种食物。" };
-  }
-  const t = totalsOf(best.items);
-  return { meal: { mealType, items: best.items, ...t }, missing: null };
 }
 
 const MEAL_ORDER: Record<MealType, number> = { breakfast: 0, lunch: 1, dinner: 2, snack: 3 };
@@ -1838,25 +1668,29 @@ function generateWeek(
   }
   if (!best) return { week: null, missing: lastMissing, warning: null };
   const warnings: string[] = [];
-  // 日均离目标太远要明说，不再只报纤维之类的小项。
+  // 日均离目标太远要明说：套餐原样随机，不加食材不改克数凑热量，
+  // 差多少就是多少，多上传几套或调目标。
   const avgKcal = Math.round(best.week.days.reduce((a, d) => a + d.kcal, 0) / 7);
   if (best.deviation > settings.calorieGoal * 0.08) {
     warnings.push(
       avgKcal < settings.calorieGoal
-        ? `日均约 ${avgKcal} kcal，离目标 ${settings.calorieGoal} 还差约 ${settings.calorieGoal - avgKcal}（211 正常份量内补不满，可加一顿加餐或调低目标）`
-        : `日均约 ${avgKcal} kcal，高于目标 ${settings.calorieGoal} 约 ${avgKcal - settings.calorieGoal}`,
+        ? `日均约 ${avgKcal} kcal，离目标 ${settings.calorieGoal} 还差约 ${settings.calorieGoal - avgKcal}（套餐原样随机，不加食材不改克数；可多上传几套或调低目标）`
+        : `日均约 ${avgKcal} kcal，高于目标 ${settings.calorieGoal} 约 ${avgKcal - settings.calorieGoal}（套餐原样随机，不改克数）`,
     );
   }
-  if (best.violations > 0) {
+  // 套餐少时重复不可避免（每餐只有一两套必然天天重复），不报
+  // 重复超标；候选足够轮换时才提醒。
+  const poolPerMeal = mealTypesFor(settings).map(
+    (mealType) => combos.filter((c) => c.mealType === mealType).length,
+  );
+  if (best.violations > 0 && Math.min(...poolPerMeal) >= 7) {
     warnings.push(
       `${best.overFoods} 种食物超过每周 ≤${repeatCap(settings)} 次（最多 ${best.maxCount} 次）`,
     );
   }
-  warnings.push(...best.issues);
+  if (Math.min(...poolPerMeal) >= 7) warnings.push(...best.issues);
   const warning =
-    warnings.length > 0
-      ? `菜单生成好了，但${warnings.join("；")}。多启用食物、放宽忌口或调高重复上限可改善。`
-      : null;
+    warnings.length > 0 ? `菜单生成好了，但${warnings.join("；")}。` : null;
   return { week: best.week, missing: null, warning };
 }
 
@@ -1880,29 +1714,150 @@ function parseComboItems(text: string): ComboItem[] {
   }
 }
 
+/** 套餐名去掉星期/餐次前缀（2026-12-28 用户定：周一这种识别词
+ * 不需要）：「周一午餐·糙米饭鸡胸肉豆芽」不是菜名，星期只用来
+ * 分段识别，进套餐名后显示、缺样判断、配图全被带偏。 */
+function cleanComboName(name: string): string {
+  return name
+    .replace(
+      /^(?:周[一二三四五六日天]|星期[一二三四五六日天]|第[一二三四五六七1-7]天|[Dd]ay\s*[1-7])\s*(?:早餐|午餐|晚餐|加餐)?\s*[·:：]?\s*/,
+      "",
+    )
+    .replace(/^(?:早餐|午餐|晚餐|加餐)\s*[·:：]\s*/, "")
+    .trim();
+}
+
 async function loadCombos(ctx: Ctx): Promise<Combo[]> {
   const db = ctx.db<typeof schema>();
   const rows = await db.select().from(schema.combos).orderBy(asc(schema.combos.id));
-  return rows.map((r) => {
-    const items = parseComboItems(r.items);
-    return {
+  const combos: Combo[] = [];
+  for (const r of rows) {
+    let items = parseComboItems(r.items);
+    let name = r.name;
+    const isPreset = r.isPreset === 1;
+    // 存量修复：旧识别把「周一午餐·食材名连写」当套餐名。客户套餐
+    // 原地改名：菜名部分若是食材名连写，按每样原名拼回三种菜名
+    // （糙米饭+鸡胸肉+豆芽），是真菜名就只去掉星期餐次前缀。
+    if (!isPreset && cleanComboName(name) !== name) {
+      const rest = cleanComboName(name);
+      const active = items.filter((i) => i.state === "normal");
+      const joined = active.map((i) => i.name.replace(/（[^）]*）/g, "")).join("");
+      const dishParts = active.map(
+        (i) => i.label ?? i.name.replace(/（[^）]*）/g, ""),
+      );
+      name = rest === joined && dishParts.length > 0 ? dishParts.join("+").slice(0, 40) : rest;
+      items = items.map((i) =>
+        i.label ? i : { ...i, label: i.name.replace(/（[^）]*）/g, "") },
+      );
+      await db
+        .update(schema.combos)
+        .set({ name, items: JSON.stringify(items) })
+        .where(eq(schema.combos.id, r.id));
+    }
+    const combo: Combo = {
       id: r.id,
-      name: r.name,
+      name,
       source: r.source,
       mealType: r.mealType,
       items,
-      isPreset: r.isPreset === 1,
-      imageRecipeId: recipeImageIdForCombo(r.name, r.mealType),
+      isPreset,
+      imageRecipeId: recipeImageIdForCombo(name, r.mealType),
+      autoImageKey: null,
       ...comboTotals(items),
     };
-  });
+    combo.autoImageKey = autoImageKeyForCombo(combo);
+    combos.push(combo);
+  }
+  return combos;
 }
 
-function itemFromFood(food: Food, grams: number): ComboItem {
+// 早餐/加餐实拍图名（与 client/src/comboImages.ts 的键保持一致）：
+// 食谱库只有午/晚餐，早餐加餐套餐自动配图从这批实拍图里按食物选。
+const COMBO_IMAGE_NAMES: Record<"breakfast" | "snack", string[]> = {
+  breakfast: [
+    "水煮蛋", "燕麦鸡蛋碗", "番茄鸡蛋饼", "番茄鸡蛋荞麦面", "红薯配豆浆",
+    "玉米配鸡蛋", "杂粮粥配豆干", "紫薯酸奶碗", "小米虾仁粥", "全麦三明治",
+    "南瓜蒸蛋", "芋头豆浆", "燕麦香蕉碗", "千张卷黄瓜", "苹果酸奶",
+  ],
+  snack: [
+    "苹果", "希腊酸奶", "水煮蛋", "毛豆", "圣女果", "牛奶", "草莓",
+    "杏仁", "黄瓜", "柚子", "猕猴桃", "核桃", "香蕉", "蓝莓", "豆浆",
+  ],
+};
+
+/**
+ * 自动配图根据食物（2026-12-28 用户定）：客户套餐没有对应食谱图
+ * 时，按套餐里的食材与菜名原名，从食谱成品图（午/晚餐）与早餐
+ * 加餐实拍图里选最接近的一张——凉拌鸡丝配凉拌鸡丝的图、去皮
+ * 鸡腿配去皮鸡腿的图、玉米鸡蛋配玉米配鸡蛋的图，不再灰色占位，
+ * 也不拿无关的图凑。蛋白食材权重最高，其次蔬菜、主食；菜名
+ * 原名整段命中（如「凉拌鸡丝」）再加权；同餐次优先。
+ */
+function autoImageKeyForCombo(combo: Combo): string | null {
+  const active = combo.items.filter((i) => i.state === "normal");
+  if (active.length === 0) return null;
+  const clean = (s: string) => s.replace(/（[^）]*）/g, "").trim();
+  const features = active.map((i) => ({
+    name: i.name,
+    short: clean(i.name),
+    label: i.label ? clean(i.label) : "",
+    weight: i.category === "蛋白质" ? 3 : i.category === "蔬菜" ? 2 : i.category === "主食" ? 1.2 : 1,
+  }));
+  let best: { key: string; score: number } | null = null;
+  const consider = (key: string, score: number) => {
+    if (score >= 3 && (!best || score > best.score)) best = { key, score };
+  };
+  // 早餐/加餐先看同餐次实拍图（玉米配鸡蛋这类整顿图）。
+  if (combo.mealType === "breakfast" || combo.mealType === "snack") {
+    for (const imageName of COMBO_IMAGE_NAMES[combo.mealType]) {
+      let score = 2;
+      for (const f of features) {
+        if (imageName.includes(f.short) || (f.label && imageName.includes(f.label))) {
+          score += f.weight;
+        } else if (f.label && f.label.includes(imageName)) {
+          score += f.weight * 0.8;
+        }
+      }
+      consider(`combo:${combo.mealType}:${imageName}`, score);
+    }
+    if (best) return (best as { key: string }).key;
+  }
+  for (const def of RECIPES) {
+    const [id, dishName, mealType, , , , , , dishDef, stapleDef] = def;
+    const ingredientNames = new Set(dishDef.map(([n]) => n));
+    if (stapleDef) ingredientNames.add(stapleDef[0]);
+    let score = mealType === combo.mealType ? 1 : 0;
+    let mainHit = false;
+    for (const f of features) {
+      if (ingredientNames.has(f.name)) {
+        score += f.weight;
+        if (f.weight >= 2) mainHit = true;
+      } else if (dishName.includes(f.short)) {
+        score += f.weight * 0.8;
+        if (f.weight >= 2) mainHit = true;
+      }
+      if (f.label && f.label.length >= 3 && dishName.includes(f.label)) {
+        score += 4;
+        mainHit = true;
+      }
+    }
+    if (!mainHit) continue;
+    // 菜里多出套餐没有的食材越多，图越不像这一顿，轻微扣分。
+    const extra = [...ingredientNames].filter(
+      (n) => !features.some((f) => f.name === n),
+    ).length;
+    score -= extra * 0.4;
+    consider(`recipe:${id}`, score);
+  }
+  return best ? (best as { key: string }).key : null;
+}
+
+function itemFromFood(food: Food, grams: number, label?: string): ComboItem {
   const ratio = grams / food.grams;
   return {
     foodId: food.id,
     name: food.name,
+    ...(label && label !== food.name ? { label } : {}),
     category: food.category,
     grams: Math.round(grams),
     kcal: Math.round(food.kcal * ratio),
@@ -2753,48 +2708,19 @@ async function loadVisibleCombos(ctx: Ctx): Promise<Combo[]> {
 }
 
 /**
- * 生成池（今日/一周/抽一顿/换餐共用）：客户自己的套餐 + 已导入的
- * 系统套餐；只导入食谱没导入套餐时，午/晚餐从食谱成品菜拼整套
- * 进池（早餐/加餐没有食谱，落回客户套餐或食材搭配）。两者都没
- * 导入且客户没添加时池为空，drawMeal 落回食材科学搭配。
+ * 生成池（今日/一周/抽一顿/换餐共用）：只能从套餐库随机
+ * （2026-12-28 用户定）——客户自己的套餐 + 已导入的系统套餐，
+ * 原样进池，不补主食蔬菜、不改克数、不从食谱或食材拼凑。
+ * 没导入系统套餐时池里只有客户套餐；池为空时生成明说缺套餐，
+ * 前面界面显示空状态引导上传或导入。
  */
 async function buildGenerationPool(
-  ctx: Ctx,
-  foods: Food[],
+  _ctx: Ctx,
+  _foods: Food[],
   combosAll: Combo[],
   imported: SystemImport,
 ): Promise<Combo[]> {
-  const visible = visibleCombos(combosAll, imported);
-  // 核心联动：客户上传自己喜欢的减脂餐（抖音/小红书看到的粘贴
-  // 文字进来），每周从里面随机组合。上传的菜常常只有成品菜本身、
-  // 缺主食或另配蔬菜，生成时自动补齐（保留原蛋白，不硬补肉）；
-  // 没匹配上食材库的样先放下，其余照常进一周，不整套挡在外面。
-  const pool = visible.map((combo) => {
-    if (combo.isPreset || combo.mealType === "snack") return combo;
-    const matched = combo.items.filter((i) => i.foodId !== null);
-    if (matched.length === 0) return combo;
-    const items = completeComboItems(matched, combo.mealType, foods, combo.name, true, true);
-    return { ...combo, items, ...comboTotals(items) };
-  });
-  if (!imported.recipes || imported.combos) return pool;
-  const removedIds = await loadRemovedRecipeIds(ctx);
-  const existing = new Set(pool.map((c) => systemComboKey(c.mealType, c.name)));
-  const pseudo: Combo[] = [];
-  RECIPES.forEach((def, index) => {
-    if (removedIds.has(def[0]) || existing.has(systemComboKey(def[2], def[1]))) return;
-    const items = completeComboItems(recipeComboItems(def, foods), def[2], foods, def[1], true);
-    pseudo.push({
-      id: -(index + 1),
-      name: def[1],
-      source: "系统食谱",
-      mealType: def[2],
-      items,
-      isPreset: true,
-      imageRecipeId: def[0],
-      ...comboTotals(items),
-    });
-  });
-  return [...pool, ...pseudo];
+  return visibleCombos(combosAll, imported);
 }
 
 async function loadGenerationPool(ctx: Ctx, foods: Food[]): Promise<Combo[]> {
@@ -4299,32 +4225,41 @@ function mealItemsFromPortions(
   });
 }
 
-/** 套餐转一顿餐单：211 正常份量，不放大凑热量（见上）。
- *  任一在用食材不存在或未启用时整套不可用，直接返回 null（见
- *  comboUnavailableReason），不再用套餐里的营养快照凑数生成。 */
-function comboToMeal(combo: Combo, foods: Food[], settings: Settings): Meal | null {
+/** 套餐转一顿餐单：原样（2026-12-28 用户定）。套餐里有什么、
+ *  多少克，餐单就是什么、多少克，不加食材、不改克数、不缩放
+ *  凑热量，营养也用套餐存的数值，今日/一周/抽一顿与套餐库
+ *  完全对得上。任一在用食材不存在或未启用时整套不可用，
+ *  直接返回 null（见 comboUnavailableReason）。 */
+function comboToMeal(combo: Combo, foods: Food[], _settings: Settings): Meal | null {
   if (comboUnavailableReason(combo, foods) !== null) return null;
   const active = combo.items.filter((i) => i.state === "normal");
-  // 一顿可以是单个食材（加餐苹果/鸡蛋等），也可以是几样拼的。
   if (active.length < 1) return null;
-  const raw: { food: Food; grams: number }[] = [];
+  const items: MealItem[] = [];
   for (const item of active) {
     const food = resolveComboFood(item, foods);
     if (!food) return null;
-    raw.push({ food, grams: item.grams });
+    items.push({
+      foodId: food.id,
+      name: item.name,
+      category: item.category,
+      emoji: food.emoji,
+      grams: item.grams,
+      kcal: item.kcal,
+      protein: item.protein,
+      carbs: item.carbs,
+      fat: item.fat,
+      fiber: item.fiber,
+    });
   }
-  // 客户自己上传的按原克数（只受 211 上限封顶），不放大凑热量；
-  // 系统套餐才在正常份量内补足预算。
-  const items = mealItemsFromPortions(raw, settings, combo.mealType, combo.isPreset);
   return { mealType: combo.mealType, comboName: combo.name, items, ...totalsOf(items) };
 }
 
-function comboEligible(combo: Combo, foods: Food[], settings: Settings, usage: Map<number, number>): boolean {
+function comboEligible(combo: Combo, foods: Food[], settings: Settings, _usage: Map<number, number>): boolean {
   const active = combo.items.filter((i) => i.state === "normal");
   // 硬规则一（系统套餐）：固定公式完整一顿——碳水+蛋白成品菜+
   // 另配蔬菜，午晚餐含肉鱼虾、加餐选 1 种，缺样整套不生成。
-  // 客户自己上传的菜不卡公式：生成池已自动补齐主食/蔬菜，
-  // 原样保留他喜欢的搭配进一周随机组合。
+  // 客户自己上传的菜不卡公式、也不补齐：原样进随机组合。
+  // 重复次数不在这里硬卡（套餐少时允许重复），只在打分里惩罚。
   if (combo.isPreset && !comboStructureOk(combo.items, combo.mealType, combo.name)) return false;
   if (active.length === 0) return false;
   // 硬规则二：任一在用食材不存在或未启用，整套不推荐/不生成。
@@ -4339,7 +4274,6 @@ function comboEligible(combo: Combo, foods: Food[], settings: Settings, usage: M
     if (!food || !food.enabled) return false;
     if (food.preference === "dislike" || food.preference === "unavailable") return false;
     if (food.tags.some((t) => settings.excludeTags.includes(t))) return false;
-    if ((usage.get(food.id) ?? 0) >= repeatCap(settings)) return false;
     return true;
   });
 }
@@ -4610,6 +4544,56 @@ async function ensureState(
       }
     }
   }
+  // 只从套餐原样随机（一次性修复，2026-12-28 用户定）：存量
+  // 一周/今日若有餐对不上套餐库（系统拼凑的餐、被加了食材或
+  // 改了克数的餐、带周一前缀的旧套餐名），整周按套餐原样重排，
+  // 今日换成新一周的今天。套餐缺餐次生成不了时清空餐单并明说
+  // 缺哪餐，不留拼凑餐单冒充。之后生成都走套餐原样抽取，
+  // 手动调整不再被这里覆盖。
+  if (!(await kvGet(ctx, "exact_combo_v1"))) {
+    const visible = visibleCombos(combosAll, systemImport);
+    const mealMatchesCombo = (meal: Meal): boolean => {
+      if (!meal.comboName) return false;
+      const combo = visible.find(
+        (c) => c.mealType === meal.mealType && c.name === meal.comboName,
+      );
+      if (!combo) return false;
+      const comboItems = combo.items
+        .filter((i) => i.state === "normal")
+        .map((i) => `${i.name}:${i.grams}`)
+        .sort()
+        .join("|");
+      const mealItems = meal.items
+        .map((i) => `${i.name}:${i.grams}`)
+        .sort()
+        .join("|");
+      return comboItems === mealItems;
+    };
+    const weekMismatch =
+      week?.days.some((d) => d.meals.some((m) => !mealMatchesCombo(m))) ?? false;
+    const todayMismatch =
+      today?.meals.some((m) => !mealMatchesCombo(m)) ?? false;
+    if ((weekMismatch || todayMismatch) && visible.length > 0) {
+      const pool = await buildGenerationPool(ctx, foods, combosAll, systemImport);
+      const generated = generateWeek(foods, settings, pool);
+      if (generated.week) {
+        week = generated.week;
+        await kvSet(ctx, "week", JSON.stringify(week));
+        await kvSet(ctx, "week_monday", monday);
+        await kvSet(ctx, "shopping_checked", JSON.stringify([]));
+        const dayMeals = week.days[weekdayIndex]?.meals ?? [];
+        today = { date: clientDate, meals: dayMeals };
+        await kvSet(ctx, "today", JSON.stringify(today));
+      } else {
+        week = null;
+        today = { date: clientDate, meals: [] };
+        await kvSet(ctx, "week", "");
+        await kvSet(ctx, "today", JSON.stringify(today));
+        missing = generated.missing;
+      }
+    }
+    await kvSet(ctx, "exact_combo_v1", "1");
+  }
   const removedComboCount = (await loadRemovedCombos(ctx)).length;
   return {
     foods, settings, week, today, missing,
@@ -4738,6 +4722,8 @@ const COMBO_TEXT_ALIASES: Record<string, string> = {
   "虾": "虾仁", "鱼肉": "鳕鱼", "鸡肉": "鸡胸肉", "鸡丝": "鸡胸肉", "猪肉": "瘦猪肉",
   "全麦吐司": "全麦面包", "吐司": "全麦面包", "面包": "全麦面包",
   "坚果": "杏仁", "水果": "苹果", "蔬菜": "西兰花", "绿叶菜": "菠菜",
+  "凉拌鸡丝": "鸡胸肉", "去皮鸡腿": "鸡腿肉（去皮）", "绿豆芽": "豆芽",
+  "煮鸡蛋": "鸡蛋", "水果黄瓜": "黄瓜", "水煮生菜": "生菜", "清炒绿豆芽": "豆芽",
 };
 
 const CN_NUM: Record<string, number> = {
@@ -4753,7 +4739,8 @@ function parseComboTextItems(
 ): { items: ComboItem[]; unmatched: string[]; suggestedName: string | null } {
   const aliases = COMBO_TEXT_ALIASES;
   // 食谱表噪音先清掉：网址、时间段、注：…、优质碳水/蛋白/纤维素
-  // 标签、Day1 表头、运动段（运动不是吃的，整段不要）。
+  // 标签、Day1 表头、星期词（周一这种识别词不需要，不进菜名）、
+  // 运动段（运动不是吃的，整段不要）。
   let cleaned = text
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/www\.\S+/gi, " ")
@@ -4763,7 +4750,8 @@ function parseComboTextItems(
     .replace(/\d{1,2}[:：]\d{2}/g, " ")
     .replace(/注[:：][^\s\t+＋,，、;；|｜]*/g, " ")
     .replace(/优质碳水|优质蛋白|膳食纤维|纤维素/g, " ")
-    .replace(/[Dd]ay\s*[1-7]/g, " ");
+    .replace(/[Dd]ay\s*[1-7]/g, " ")
+    .replace(/周[一二三四五六日天]|星期[一二三四五六日天]|第[一二三四五六七1-7]天/g, " ");
   let suggestedName: string | null = null;
   const titleMatch = cleaned.match(/【([^】]{2,30})】/);
   if (titleMatch?.[1]) {
@@ -4819,7 +4807,7 @@ function parseComboTextItems(
     if (existing) {
       const food = existing.foodId !== null ? foods.find((f) => f.id === existing.foodId) : undefined;
       const totalGrams = Math.min(2000, existing.grams + grams);
-      if (food) Object.assign(existing, itemFromFood(food, totalGrams));
+      if (food) Object.assign(existing, itemFromFood(food, totalGrams, existing.label));
       else existing.grams = totalGrams;
       return;
     }
@@ -4837,7 +4825,11 @@ function parseComboTextItems(
     const namePart = part
       .replace(/\d+(?:\.\d+)?\s*(?:g|克|ml|毫升|个|只|根|片|杯|瓶|碗|把|拳头|拳|掌心|掌|捧|份|块|条)?/gi, "")
       .replace(/^[^\u4e00-\u9fa5a-zA-Z]+|[^\u4e00-\u9fa5a-zA-Z]+$/g, "")
-      .replace(/^(主食|蛋白质|蛋白|蔬菜|蔬果|水果|肉类|碳水)[:：]?/, "")
+      // 分类前缀去掉（主食：糙米饭），但水果黄瓜这类菜名不能削。
+      .replace(/^(主食|蛋白质|蛋白|蔬菜|蔬果|肉类|碳水)[:：]/, "")
+      .replace(/^(主食|蛋白质|蔬菜|蔬果)(?=[\u4e00-\u9fa5]{2,})/, (m, _g, offset: number, whole: string) =>
+        whole.length > m.length + 1 ? "" : m,
+      )
       .trim();
     if (!namePart) continue;
     // 表头/标签/运动说法不是食材，静默跳过，不进套餐也不报未匹配
@@ -4899,7 +4891,9 @@ function parseComboTextItems(
       grams = Number(bareMatch[1]);
     }
     if (!(grams > 0)) grams = food.grams;
-    pushItem(itemFromFood(food, Math.min(2000, grams)));
+    // label 保留原文菜名（凉拌鸡丝/清炒绿豆芽/去皮鸡腿），
+    // name 是匹配到的食材，显示与配图按菜名来。
+    pushItem(itemFromFood(food, Math.min(2000, grams), namePart));
   }
   return { items, unmatched, suggestedName };
 }
@@ -4950,23 +4944,23 @@ function parseComboTableText(
     currentMeal = mealType;
   };
 
-  const addCombo = (day: string, mealType: MealType, body: string) => {
+  const addCombo = (_day: string, mealType: MealType, body: string) => {
     const parsed = parseComboTextItems(body, foods);
     const matched = parsed.items.filter((i) => i.foodId !== null);
     if (matched.length === 0) return false;
-    const mainNames = matched.slice(0, 3).map((i) => i.name.replace(/（[^）]*）/g, "")).join("");
+    // 套餐名就是这一顿的菜名：每样原名拼起来（煮玉米+煮鸡蛋+
+    // 水果黄瓜、糙米饭+凉拌鸡丝+清炒绿豆芽），不带星期餐次
+    // （周一这种识别词不需要，2026-12-28 用户定）。原文给了
+    // 菜名标题才用标题。同一套在表里出现多次只留一套。
     const dishName =
       parsed.suggestedName && !/食谱|餐单|菜单|day/i.test(parsed.suggestedName)
-        ? parsed.suggestedName
+        ? cleanComboName(parsed.suggestedName)
         : null;
-    const name = (
-      dishName
-        ? day
-          ? `${day}${MEAL_LABEL_ZH[mealType]}·${dishName}`
-          : dishName
-        : `${day}${MEAL_LABEL_ZH[mealType]}·${mainNames}`
-    ).slice(0, 40);
-    const signature = `${mealType}:${name}:${matched.map((i) => i.name).sort().join("|")}`;
+    const parts = matched.map(
+      (i) => i.label ?? i.name.replace(/（[^）]*）/g, ""),
+    );
+    const name = (dishName || parts.join("+")).slice(0, 40).replace(/\+$/, "");
+    const signature = `${mealType}:${name}:${matched.map((i) => `${i.name}${i.grams}`).sort().join("|")}`;
     if (seen.has(signature)) return true;
     seen.add(signature);
     if (combos.length < 60) {
@@ -5201,7 +5195,7 @@ export const Actions = {
   }),
 
   generateWeek: defineAction({
-    description: "Randomly generates a fresh one-week meal plan from the enabled food library using the given settings, and saves both.",
+    description: "Randomly generates a fresh one-week meal plan only from combos in the combo library (customer combos first), exactly as saved with no foods added and no grams changed.",
     request: z.object({
       settings: settingsSchema,
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -5376,7 +5370,7 @@ export const Actions = {
   }),
 
   drawMeal: defineAction({
-    description: "Randomly draws one complete meal for the chosen meal type, keeping any locked foods.",
+    description: "Randomly draws one meal for the chosen meal type only from combos in the combo library, exactly as saved; locked foods restrict to combos containing them.",
     request: z.object({
       mealType: mealTypeEnum,
       // 一顿明细可达 7 样以上，锁定/避开上限须盖住整顿（此前锁 4 样
@@ -5818,7 +5812,7 @@ export const Actions = {
   }),
 
   parseComboTable: defineAction({
-    description: "Parses pasted meal-plan table text (a whole week: 周一早餐/午餐/晚餐 rows, or one day per row with meals in columns) into multiple combo drafts ready to import. Text only; URLs are ignored.",
+    description: "Parses pasted meal-plan table text (早餐/午餐/晚餐 rows, weekday/Day markers ignored, or one day per row with meals in columns) into multiple combo drafts named by their dishes, ready to import. Text only; URLs are ignored.",
     request: z.object({ text: z.string().trim().min(1).max(12000) }),
     response: z.object({
       combos: z.array(
@@ -5870,13 +5864,14 @@ export const Actions = {
           "看图片，识别里面的减脂餐，整理成可以导入套餐库的餐单文字。",
           "图片可能是：抖音/小红书截图、整周食谱表照片、或一盘成品菜的照片。",
           "规则：",
-          "1. 每顿饭一行，格式「周一午餐：糙米饭120g+鸡胸肉100g+西兰花200g」。图里没写星期就只写餐次，如「午餐：…」；没写餐次按内容判断早餐/午餐/晚餐/加餐，判断不了写午餐。",
-          "2. 截图和食谱表：把图里能看清的每一顿都列出来，不要漏，不要自己补图里没有的餐。图里写了克数/个数就照抄（如鸡蛋1个、玉米1根）；没写克数的按一人份减脂餐估算克数（主食熟重75–150g、肉鱼虾100–150g、蔬菜150–250g、鸡蛋1个）。",
-          "3. 成品菜照片：认出盘子里每样食物，估算一人份克数，列成一顿；认不准的不要编，只列看得清的。",
-          "4. 食材名尽量用这些名字（对得上的就用原名）：",
+          "1. 每顿饭一行，格式「午餐：糙米饭60g+凉拌鸡丝160g+清炒绿豆芽250g」。只写餐次（早餐/午餐/晚餐/加餐），不要写星期、Day、日期、时间段；没写餐次按内容判断，判断不了写午餐。食谱表顶部 Day1…Day7 是列头，图里只展示一天就只列这一天的早午晚，不要把 Day 写进餐单。",
+          "2. 截图和食谱表：把图里能看清的每一顿都列出来，不要漏，不要自己补图里没有的餐，也不要把运动、注：…、优质碳水/优质蛋白/纤维素标签列进来。每顿的每样食物分开写、用 + 连接，不要把两样合并成一个名字（如凉拌鸡丝和清炒绿豆芽是两样，不能写成鸡胸肉豆芽）。",
+          "3. 菜名照抄图里写的原样，不要改成光食材名：凉拌鸡丝不要改鸡胸肉，清炒绿豆芽不要改豆芽，去皮鸡腿不要改鸡腿肉，煮玉米、煮鸡蛋、水果黄瓜、蒸土豆、水煮生菜都照抄。图里写了克数/个数就照抄（60g、160g、250g、1根、1个、半个）；没写克数的按一人份减脂餐估算克数（主食熟重75–150g、肉鱼虾100–150g、蔬菜150–250g、鸡蛋1个）。",
+          "4. 成品菜照片：认出盘子里每样食物，估算一人份克数，列成一顿；认不准的不要编，只列看得清的。",
+          "5. 图里没写菜名、需要你自己命名的食材，尽量用这些名字（对得上的就用原名）：",
           foodNames,
-          "5. 只写食材和克数，不要做法步骤、不要热量、不要解释。调味料（油盐酱醋葱姜蒜辣椒）不要列。",
-          "6. summary 用一句话说明识别到了什么；图里没有食物或看不清时 text 留空，summary 说明原因。",
+          "6. 只写菜名和克数，不要做法步骤、不要热量、不要解释。调味料（油盐酱醋葱姜蒜辣椒）不要列。",
+          "7. summary 用一句话说明识别到了什么；图里没有食物或看不清时 text 留空，summary 说明原因。",
         ].join("\n"),
         {
           schema: z.object({
@@ -5929,18 +5924,19 @@ export const Actions = {
         const items = draft.items.map((i) => {
           const food =
             (i.foodId !== null ? index.byId.get(i.foodId) : undefined) ?? index.byName.get(i.name);
-          if (food) return { ...itemFromFood(food, i.grams), state: i.state };
+          if (food) return { ...itemFromFood(food, i.grams, i.label), state: i.state };
           const category = normalizeCategory(i.category);
           return { ...i, category: isMiscBean(i.name) && category === "蛋白质" ? "主食" : category };
         });
-        const signature = signatureOf(draft.mealType, draft.name, items);
+        const draftName = cleanComboName(draft.name) || draft.name;
+        const signature = signatureOf(draft.mealType, draftName, items);
         if (seen.has(signature)) {
           skipped++;
           continue;
         }
         seen.add(signature);
         await db.insert(schema.combos).values({
-          name: draft.name, source: draft.source, mealType: draft.mealType,
+          name: draftName, source: draft.source, mealType: draft.mealType,
           items: JSON.stringify(items), isPreset: 0,
         });
         imported++;
@@ -6016,19 +6012,19 @@ export const Actions = {
       const items = args.items.map((i) => {
         const food =
           (i.foodId !== null ? index.byId.get(i.foodId) : undefined) ?? index.byName.get(i.name);
-        if (food) return { ...itemFromFood(food, i.grams), state: i.state };
+        if (food) return { ...itemFromFood(food, i.grams, i.label), state: i.state };
         const category = normalizeCategory(i.category);
         return { ...i, category: isMiscBean(i.name) && category === "蛋白质" ? "主食" : category };
       });
       if (args.id !== null) {
         await db.update(schema.combos)
-          .set({ name: args.name, source: args.source, mealType: args.mealType, items: JSON.stringify(items) })
+          .set({ name: cleanComboName(args.name) || args.name, source: args.source, mealType: args.mealType, items: JSON.stringify(items) })
           .where(eq(schema.combos.id, args.id));
         ctx.invalidateQueries();
         return { id: args.id };
       }
       const [inserted] = await db.insert(schema.combos).values({
-        name: args.name, source: args.source, mealType: args.mealType,
+        name: cleanComboName(args.name) || args.name, source: args.source, mealType: args.mealType,
         items: JSON.stringify(items), isPreset: 0,
       }).returning({ id: schema.combos.id });
       if (!inserted) throw new Error("保存套餐失败，再试一次");
@@ -6226,7 +6222,7 @@ export const Actions = {
   }),
 
   applyCombo: defineAction({
-    description: "Puts a whole combo into today or a chosen week day at normal 211 portions (grams capped, never inflated to hit the calorie budget).",
+    description: "Puts a whole combo into today or a chosen week day exactly as saved in the combo library (same foods, same grams, nothing added or rescaled).",
     request: z.object({
       id: z.number().int(),
       target: z.enum(["today", "week"]),
@@ -6239,22 +6235,9 @@ export const Actions = {
       const state = await ensureState(ctx, args.date, args.weekdayIndex);
       const combo = state.combos.find((c) => c.id === args.id);
       if (!combo) return { ok: false, missing: "这套套餐不存在了。", kcal: 0 };
-      // 客户自己上传的菜缺样时自动补齐主食/蔬菜再加入，不挡人；
-      // 没匹配上食材库的样先放下，其余照常加入。
-      const effectiveCombo: Combo =
-        !combo.isPreset && combo.mealType !== "snack"
-          ? {
-              ...combo,
-              items: completeComboItems(
-                combo.items.filter((i) => i.foodId !== null),
-                combo.mealType,
-                state.foods,
-                combo.name,
-                true,
-                true,
-              ),
-            }
-          : combo;
+      // 原样加入（2026-12-28 用户定）：套餐里有什么、多少克就
+      // 加入什么、多少克，不补主食蔬菜、不改克数。
+      const effectiveCombo: Combo = combo;
       const unavailable = comboUnavailableReason(effectiveCombo, state.foods);
       if (unavailable !== null) {
         return {
@@ -6323,7 +6306,7 @@ export const Actions = {
         return { ok: false, missing: `这道暂不推荐：${unavailable}。先在食材库启用再加入。`, kcal: 0 };
       }
       const pseudo: Combo = {
-        id: 0, name: def[1], source: "食谱", mealType: def[2], items, isPreset: false, imageRecipeId: def[0],
+        id: 0, name: def[1], source: "食谱", mealType: def[2], items, isPreset: false, imageRecipeId: def[0], autoImageKey: null,
         ...comboTotals(items),
       };
       const meal = comboToMeal(pseudo, state.foods, state.settings);
