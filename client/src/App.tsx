@@ -23,6 +23,8 @@ type Food = State["foods"][number];
 type Combo = State["combos"][number];
 type ComboItem = Combo["items"][number];
 type Recipe = State["recipes"][number];
+type RemovedRecipe = State["removedRecipes"][number];
+type RemovedCombo = State["removedCombos"][number];
 type FoodPref = State["foods"][number]["preference"];
 type WeightRecord = State["weight"]["records"][number];
 type WeekDay = NonNullable<State["week"]>["days"][number];
@@ -424,6 +426,52 @@ function mealPairingText(
     return meal.comboName;
   }
   return meal.items.map((i) => i.name).join(" · ");
+}
+
+/**
+ * 抽一顿明细（2026-12-27 用户定）：按三种菜名三行显示，不拆食材——
+ * 主食一行、蛋白成品菜一行（菜里食材与补的肉都算这一行）、另配
+ * 蔬果一行；一个菜就够/加餐只有一行。热量按组汇总，锁按组锁。
+ */
+function mealDishRows(
+  meal: Meal,
+  combos: Combo[] = [],
+  recipes: Recipe[] = [],
+): { name: string; slot: string; items: Meal["items"] }[] {
+  const parts = mealPairingText(meal, combos, recipes).split(" + ").filter(Boolean);
+  const type = meal.mealType as MealType;
+  if (parts.length <= 1 || type === "snack") {
+    return [{ name: parts[0] ?? meal.comboName ?? "", slot: type === "snack" ? "加餐" : "", items: meal.items }];
+  }
+  const combo = meal.comboName
+    ? combos.find((c) => c.name === meal.comboName && c.mealType === meal.mealType) ?? null
+    : null;
+  const recipe = combo ? recipeForCombo(recipes, combo) : null;
+  const dishNames = new Set((recipe?.dishItems ?? []).map((i) => i.name));
+  let stapleItems: Meal["items"];
+  let sideItems: Meal["items"];
+  if (type === "breakfast") {
+    stapleItems = meal.items.filter((i) => zoneOf(i.category) === "主食");
+    sideItems = meal.items.filter((i) => zoneOf(i.category) === "蔬菜");
+  } else {
+    const stapleCandidates = meal.items.filter((i) => zoneOf(i.category) === "主食");
+    const stapleItem =
+      stapleCandidates.filter((i) => !dishNames.has(i.name)).sort((a, b) => b.grams - a.grams)[0] ??
+      stapleCandidates.sort((a, b) => b.grams - a.grams)[0] ??
+      null;
+    stapleItems = stapleItem ? [stapleItem] : [];
+    const vegItems = meal.items.filter((i) => zoneOf(i.category) === "蔬菜" && i !== stapleItem);
+    const sideItem =
+      vegItems.filter((i) => !dishNames.has(i.name)).at(-1) ?? vegItems.at(-1) ?? null;
+    sideItems = sideItem ? [sideItem] : [];
+  }
+  const dishItems = meal.items.filter((i) => !stapleItems.includes(i) && !sideItems.includes(i));
+  const groups = [
+    { slot: "主食", items: stapleItems },
+    { slot: "蛋白", items: dishItems },
+    { slot: "蔬果", items: sideItems },
+  ].filter((g) => g.items.length > 0);
+  return groups.map((g, i) => ({ name: parts[i] ?? g.slot, slot: g.slot, items: g.items }));
 }
 
 function todayInfo(): { date: string; weekdayIndex: number; label: string } {
@@ -1868,9 +1916,7 @@ function MealRow({
   const type = meal.mealType as MealType;
   // 从套餐库抽的餐单显示三种菜名；旧餐单退回食材名。
   const mainNames = mealPairingText(meal, combos, recipes);
-  const subParts = meal.comboName
-    ? [`蛋白${Math.round(meal.protein)}g`]
-    : [`共${meal.items.length}样`, `蛋白${Math.round(meal.protein)}g`];
+  const subParts = meal.comboName ? [] : [`共${meal.items.length}样`];
   return (
     <div className={last ? "" : "hairline-b"}>
       <div className={`flex items-center gap-[8px] px-[16px] ${compact ? "py-[6px]" : "py-[11px]"}`}>
@@ -1889,9 +1935,11 @@ function MealRow({
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[14.5px] font-semibold leading-[1.35]">{mainNames}</span>
-            <span className="mt-[2px] block truncate text-[12px] leading-[1.35] tabular-nums" style={{ color: "var(--dim)" }}>
-              {subParts.join(" · ")}
-            </span>
+            {subParts.length > 0 && (
+              <span className="mt-[2px] block truncate text-[12px] leading-[1.35] tabular-nums" style={{ color: "var(--dim)" }}>
+                {subParts.join(" · ")}
+              </span>
+            )}
           </span>
           <span className="shrink-0 text-right">
             <span className="block text-[17px] font-semibold leading-[1.3] tabular-nums">{fmt(meal.kcal)}</span>
@@ -1922,7 +1970,7 @@ function MealRow({
             </li>
           ))}
           <li className="pt-1 text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-            蛋白 {meal.protein}g · 碳水 {meal.carbs}g · 脂肪 {meal.fat}g · 纤维 {fmt1(meal.fiber)}g
+            碳水 {meal.carbs}g · 脂肪 {meal.fat}g · 纤维 {fmt1(meal.fiber)}g
           </li>
         </ul>
       )}
@@ -2953,9 +3001,59 @@ export function App() {
   });
   const deleteCombo = useMutation({
     mutationFn: (id: number) => api.deleteCombo({ id }),
-    onSuccess: () => {
+    onSuccess: (r) => {
       invalidate();
-      showToast("套餐已删除");
+      showToast(r.message);
+    },
+    onError,
+  });
+  // 系统食谱/套餐删除与恢复：删了不回来，可在食谱/套餐页恢复。
+  const deleteSystemRecipe = useMutation({
+    mutationFn: (recipeId: string) => api.deleteSystemRecipe({ recipeId }),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
+      if (r.ok) setRecipeDetailId(null);
+    },
+    onError,
+  });
+  const removeAllSystemRecipes = useMutation({
+    mutationFn: () => api.removeAllSystemRecipes({}),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
+    },
+    onError,
+  });
+  const removeAllSystemCombos = useMutation({
+    mutationFn: () => api.removeAllSystemCombos({}),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
+    },
+    onError,
+  });
+  const restoreSystemRecipe = useMutation({
+    mutationFn: (recipeId: string) => api.restoreSystemRecipe({ recipeId }),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
+    },
+    onError,
+  });
+  const restoreSystemCombo = useMutation({
+    mutationFn: (args: { name: string; mealType: MealType }) => api.restoreSystemCombo(args),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
+    },
+    onError,
+  });
+  const restoreAllSystemContent = useMutation({
+    mutationFn: (scope: "recipes" | "combos") => api.restoreAllSystemContent({ scope }),
+    onSuccess: (r) => {
+      invalidate();
+      showToast(r.message);
     },
     onError,
   });
@@ -3130,6 +3228,7 @@ export function App() {
     }
   });
   const [recipeDetailId, setRecipeDetailId] = useState<string | null>(null);
+  const [systemSheet, setSystemSheet] = useState<"recipes" | "combos" | null>(null);
   const [foodDetailId, setFoodDetailId] = useState<number | null>(null);
   const [expandedCombo, setExpandedCombo] = useState(-1);
   const [comboDay, setComboDay] = useState(info.weekdayIndex);
@@ -3323,6 +3422,8 @@ export function App() {
   const proteinDays = weekDays.filter((d) => d.protein >= macroTargets.protein * 0.9).length;
   const combos = data.combos;
   const recipes = data.recipes;
+  const removedRecipes = data.removedRecipes;
+  const removedCombos = data.removedCombos;
   const fridgeNames = fridgeDraft ?? data.fridge;
   const changeFridge = (names: string[]) => {
     setFridgeDraft(names);
@@ -3789,6 +3890,11 @@ export function App() {
                       : ""}
                     {data.settings.preference === "highProtein" ? " · 蛋白优先" : data.settings.preference === "lowCarb" ? " · 低碳" : ""}
                   </span>
+                  {selectedMeals.length > 0 && remaining > goal * 0.08 && (
+                    <span className="mt-[3px] block text-[12px] leading-[1.3]" style={{ color: "#6e6e73" }}>
+                      正常份量内补不满，可加一顿加餐或调低目标
+                    </span>
+                  )}
                 </span>
                 <Ring pct={pct} size={86} stroke={5}>
                   <span className="text-[18px] font-bold leading-none tabular-nums">{Math.round(pct * 100)}%</span>
@@ -4029,9 +4135,6 @@ export function App() {
                           <span className="flex shrink-0 items-center gap-[6px]">
                             <span className="text-right">
                               <span className="block text-[17px] font-bold leading-[1.2] tabular-nums">{fmt(day.kcal)}</span>
-                              <span className="block text-[11.5px] leading-[1.3] tabular-nums" style={{ color: "var(--dim)" }}>
-                                蛋白 {Math.round(day.protein)}g
-                              </span>
                             </span>
                           </span>
                           <FoldChevron open={expanded} />
@@ -4205,7 +4308,12 @@ export function App() {
               ]}
             />
             {libView === "recipes" ? (
-              <RecipeList recipes={recipes} onOpen={(recipe) => setRecipeDetailId(recipe.id)} />
+              <RecipeList
+                recipes={recipes}
+                removedCount={removedRecipes.length}
+                onOpen={(recipe) => setRecipeDetailId(recipe.id)}
+                onManageSystem={() => setSystemSheet("recipes")}
+              />
             ) : libView === "fridge" ? (
               <FridgeView
                 foods={foods}
@@ -4225,6 +4333,8 @@ export function App() {
               <ComboList
                 combos={combos}
                 recipes={recipes}
+                removedCount={removedCombos.length}
+                onManageSystem={() => setSystemSheet("combos")}
                 onOpenRecipe={(combo) => {
                   const recipe = recipeForCombo(recipes, combo);
                   setRecipeDetailId(recipe ? recipe.id : `combo-${combo.id}`);
@@ -4242,7 +4352,9 @@ export function App() {
                 onDelete={(combo) =>
                   setConfirm({
                     title: `删除套餐「${combo.name}」？`,
-                    body: "删除后这套搭配不会再参与抽一顿和一周生成。",
+                    body: combo.isPreset
+                      ? "这是系统套餐，删了不会再回来，也不再参与抽一顿和一周生成。想找回在套餐页「去除 / 恢复系统套餐」里恢复。已排进一周/今日的餐单不动。"
+                      : "删除后这套搭配不会再参与抽一顿和一周生成。自建套餐删了不能恢复。",
                     action: "删除",
                     run: () => deleteCombo.mutate(combo.id),
                   })
@@ -4480,34 +4592,42 @@ export function App() {
                       </span>
                     </span>
                   </div>
-                  {drawn.comboName && (
-                    <p className="mt-2 text-[15px] font-semibold leading-[1.4]">{mealPairingText(drawn, combos, recipes)}</p>
-                  )}
                   <ul className="mt-3">
-                    {drawn.items.map((item, i) => {
-                      const isLocked = locked.has(item.foodId);
+                    {mealDishRows(drawn, combos, recipes).map((row, i, rows) => {
+                      const isLocked = row.items.length > 0 && row.items.every((item) => locked.has(item.foodId));
+                      const tileItem =
+                        row.items.find((item) => zoneOf(item.category) === "蛋白质") ?? row.items[0];
+                      const rowKcal = row.items.reduce((a, item) => a + item.kcal, 0);
+                      const sub =
+                        row.items.length === 1 && row.slot
+                          ? `${row.slot} · ${row.items[0]?.grams}g`
+                          : row.slot;
                       return (
                         <li
-                          key={`${item.foodId}-${item.name}-${i}`}
-                          className={`flex items-center gap-3 py-2.5 ${i === drawn.items.length - 1 ? "" : "hairline-b"}`}
+                          key={`${row.name}-${i}`}
+                          className={`flex items-center gap-3 py-2.5 ${i === rows.length - 1 ? "" : "hairline-b"}`}
                         >
-                          <CategoryTile category={item.category} name={item.name} size={38} />
+                          {tileItem && <CategoryTile category={tileItem.category} name={tileItem.name} size={38} />}
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[15px] font-semibold leading-snug">{item.name}</span>
-                            <span className="block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-                              {zoneOf(item.category)} · {item.grams}g
-                            </span>
+                            <span className="block text-[15px] font-semibold leading-snug">{row.name}</span>
+                            {sub && (
+                              <span className="block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
+                                {sub}
+                              </span>
+                            )}
                           </span>
-                          <span className="shrink-0 text-[14px] font-semibold tabular-nums">{item.kcal} kcal</span>
+                          <span className="shrink-0 text-[14px] font-semibold tabular-nums">{rowKcal} kcal</span>
                           <button
                             type="button"
-                            aria-label={`${isLocked ? "解锁" : "锁定"}${item.name}`}
+                            aria-label={`${isLocked ? "解锁" : "锁定"}${row.name}`}
                             aria-pressed={isLocked}
                             onClick={() =>
                               setLocked((prev) => {
                                 const next = new Set(prev);
-                                if (next.has(item.foodId)) next.delete(item.foodId);
-                                else next.add(item.foodId);
+                                for (const item of row.items) {
+                                  if (isLocked) next.delete(item.foodId);
+                                  else next.add(item.foodId);
+                                }
                                 return next;
                               })
                             }
@@ -5040,7 +5160,7 @@ export function App() {
           key={recipeDetail.id}
           recipe={recipeDetail}
           inCombos={recipeDetailCombo !== null || recipeInCombos(recipeDetail)}
-          busy={applyRecipe.isPending || favoriteRecipe.isPending || applyCombo.isPending}
+          busy={applyRecipe.isPending || favoriteRecipe.isPending || applyCombo.isPending || deleteSystemRecipe.isPending}
           onClose={() => setRecipeDetailId(null)}
           onApplyToday={() => {
             if (recipeDetailCombo) {
@@ -5056,6 +5176,65 @@ export function App() {
             setLibView("combos");
             setTab("library");
           }}
+          onDelete={
+            recipeDetailCombo
+              ? null
+              : () => {
+                  const recipe = recipeDetail;
+                  setRecipeDetailId(null);
+                  setConfirm({
+                    title: `删除系统食谱「${recipe.name}」？`,
+                    body: "删了不会再回来，对应系统套餐一起删，也不再参与生成和冰箱推荐。你自己收藏/自建的套餐不动。想找回在食谱页「去除 / 恢复系统食谱」里恢复。已排进一周/今日的餐单不动。",
+                    action: "删除",
+                    run: () => deleteSystemRecipe.mutate(recipe.id),
+                  });
+                }
+          }
+        />
+      )}
+
+      {systemSheet && (
+        <SystemContentSheet
+          key={systemSheet}
+          kind={systemSheet}
+          systemCount={
+            systemSheet === "recipes"
+              ? recipes.length
+              : combos.filter((c) => c.isPreset).length
+          }
+          removed={
+            systemSheet === "recipes"
+              ? removedRecipes.map((r: RemovedRecipe) => ({
+                  key: r.id,
+                  name: r.name,
+                  mealType: r.mealType,
+                }))
+              : removedCombos.map((c: RemovedCombo) => ({
+                  key: `${c.mealType}:${c.name}`,
+                  name: c.name,
+                  mealType: c.mealType,
+                  sub: c.source,
+                }))
+          }
+          busy={
+            removeAllSystemRecipes.isPending ||
+            removeAllSystemCombos.isPending ||
+            restoreSystemRecipe.isPending ||
+            restoreSystemCombo.isPending ||
+            restoreAllSystemContent.isPending
+          }
+          onClose={() => setSystemSheet(null)}
+          onRemoveAll={() =>
+            systemSheet === "recipes"
+              ? removeAllSystemRecipes.mutate()
+              : removeAllSystemCombos.mutate()
+          }
+          onRestoreOne={(item) =>
+            systemSheet === "recipes"
+              ? restoreSystemRecipe.mutate(item.key)
+              : restoreSystemCombo.mutate({ name: item.name, mealType: item.mealType })
+          }
+          onRestoreAll={() => restoreAllSystemContent.mutate(systemSheet)}
         />
       )}
 
@@ -6884,10 +7063,14 @@ function recipeCategory(recipe: Recipe): RecipeCategory {
 
 function RecipeList({
   recipes,
+  removedCount,
   onOpen,
+  onManageSystem,
 }: {
   recipes: Recipe[];
+  removedCount: number;
   onOpen: (recipe: Recipe) => void;
+  onManageSystem: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [mealFilter, setMealFilter] = useState<"all" | MealType>("all");
@@ -6986,14 +7169,41 @@ function RecipeList({
         {visible.length !== deduped.length ? ` · 食谱库共 ${deduped.length} 道，每道只归一类不重复` : " · 每道只归一类不重复"}
         {category === "汤类" ? " · 汤类都在晚餐" : category === "焖菜" ? " · 焖菜都在晚餐" : ""}
       </p>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-label={`去除或恢复系统食谱，已删除${removedCount}道`}
+          onClick={onManageSystem}
+          className="flex items-center gap-[6px] rounded-full px-[14px] text-[13px] font-medium"
+          style={{ minHeight: 36, background: "rgba(120,120,128,0.12)", color: "#3a3a3c" }}
+        >
+          <Icon name="trash" size={15} />
+          去除 / 恢复系统食谱
+        </button>
+        {removedCount > 0 && (
+          <span className="text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
+            已删 {removedCount} 道，可恢复
+          </span>
+        )}
+      </div>
       {visible.length === 0 ? (
-        <EmptyState
-          icon="cloche"
-          title="没有符合的食谱"
-          sub="换个关键词或清掉筛选试试。"
-          actionLabel="查看全部食谱"
-          onAction={() => { setQuery(""); setMealFilter("all"); setCategory("all"); setHighProtein(false); }}
-        />
+        deduped.length === 0 ? (
+          <EmptyState
+            icon="cloche"
+            title="系统食谱已全部去除"
+            sub="删掉的不会自己回来。想找回，点下面恢复，食谱和对应套餐一起回来。"
+            actionLabel="恢复系统食谱"
+            onAction={onManageSystem}
+          />
+        ) : (
+          <EmptyState
+            icon="cloche"
+            title="没有符合的食谱"
+            sub="换个关键词或清掉筛选试试。"
+            actionLabel="查看全部食谱"
+            onAction={() => { setQuery(""); setMealFilter("all"); setCategory("all"); setHighProtein(false); }}
+          />
+        )
       ) : (
         <div className="space-y-3">
           {visible.slice(0, shownCount).map((recipe) => {
@@ -7566,6 +7776,7 @@ function RecipeDetailSheet({
   onApplyToday,
   onFavorite,
   onGoCombos,
+  onDelete,
 }: {
   recipe: Recipe;
   inCombos: boolean;
@@ -7574,6 +7785,8 @@ function RecipeDetailSheet({
   onApplyToday: () => void;
   onFavorite: (() => void) | null;
   onGoCombos: () => void;
+  /** 删除这道系统食谱；自建套餐的搭配详情传 null，不显示。 */
+  onDelete: (() => void) | null;
 }) {
   const unavailable = recipe.unavailableReason;
   const image = recipeImage(recipe);
@@ -7680,6 +7893,158 @@ function RecipeDetailSheet({
           ? "这道一个菜就够，加入今日只放菜本身，不硬拼主食和另配蔬菜"
           : "加入今日按固定公式配齐碳水+肉鱼虾成品菜+另配蔬菜，份量在正常范围内贴合热量目标，买菜清单合并克数"}
       </p>
+      {onDelete && (
+        <button
+          type="button"
+          aria-label={`删除系统食谱${recipe.name}`}
+          disabled={busy}
+          onClick={onDelete}
+          className="mx-auto mt-[14px] flex items-center gap-[6px] rounded-full px-[16px] text-[13.5px] font-medium disabled:opacity-50"
+          style={{ minHeight: 40, background: "#fdf0ef", color: "#b42318" }}
+        >
+          <Icon name="trash" size={16} />
+          删除这道系统食谱
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+/**
+ * 去除 / 恢复系统内容（2026-12-27 用户定）：系统食谱、系统套餐
+ * 可以单删（食谱详情 / 套餐卡调整里），也可以在这里全部去除；
+ * 删了不会再回来，已删的在这里逐条或全部恢复。删食谱连带对应
+ * 系统套餐，恢复任一边另一边一起回来；自建/收藏不动。
+ */
+function SystemContentSheet({
+  kind,
+  systemCount,
+  removed,
+  busy,
+  onClose,
+  onRemoveAll,
+  onRestoreOne,
+  onRestoreAll,
+}: {
+  kind: "recipes" | "combos";
+  systemCount: number;
+  removed: { key: string; name: string; mealType: MealType; sub?: string }[];
+  busy: boolean;
+  onClose: () => void;
+  onRemoveAll: () => void;
+  onRestoreOne: (item: { key: string; name: string; mealType: MealType }) => void;
+  onRestoreAll: () => void;
+}) {
+  const [confirmRemoveAll, setConfirmRemoveAll] = useState(false);
+  const isRecipes = kind === "recipes";
+  const unit = isRecipes ? "道" : "套";
+  const label = isRecipes ? "系统食谱" : "系统套餐";
+  return (
+    <Sheet title={`去除 / 恢复${label}`} leftLabel="关闭" dirty={false} onClose={onClose}>
+      <p className="mt-[10px] text-[13.5px] leading-relaxed" style={{ color: "#6e6e73" }}>
+        {isRecipes
+          ? "单道在食谱详情里删，这里可以全部去除。删了不会再回来，对应系统套餐一起删，也不再参与生成和冰箱推荐；你自己收藏/自建的套餐不动。想找回在下面恢复，食谱和对应套餐一起回来。已排进一周/今日的餐单不动，下次生成不再出现。"
+          : "单套在套餐卡「调整」里删，这里可以全部去除。删了不会再回来，也不再参与抽一顿和一周生成；你自建/收藏的套餐不动。想找回在下面恢复。已排进一周/今日的餐单不动，下次生成不再出现。"}
+      </p>
+      <p className="mt-[12px] text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
+        当前{label} {systemCount} {unit} · 已删 {removed.length} {unit}
+      </p>
+
+      {confirmRemoveAll ? (
+        <div className="mt-[12px] rounded-[18px] px-4 py-3.5" style={{ background: "#fdf0ef" }} role="alert">
+          <p className="text-[14.5px] font-semibold leading-relaxed" style={{ color: "#b42318" }}>
+            确定去除全部 {systemCount} {unit}{label}？
+          </p>
+          <p className="mt-1 text-[13px] leading-relaxed" style={{ color: "#6e6e73" }}>
+            删了不会自己回来{isRecipes ? "，对应系统套餐一起删" : ""}。之后想找回，还能在这里恢复。
+          </p>
+          <div className="mt-[12px] grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              aria-label="先不去除"
+              disabled={busy}
+              onClick={() => setConfirmRemoveAll(false)}
+              className="rounded-full text-[14px] font-semibold disabled:opacity-50"
+              style={{ minHeight: 46, background: "rgba(120,120,128,0.14)" }}
+            >
+              先不
+            </button>
+            <button
+              type="button"
+              aria-label={`确定去除全部${label}`}
+              disabled={busy}
+              onClick={() => {
+                setConfirmRemoveAll(false);
+                onRemoveAll();
+              }}
+              className="rounded-full text-[14px] font-semibold text-white disabled:opacity-50"
+              style={{ minHeight: 46, background: "#b42318" }}
+            >
+              确定去除
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-label={`去除全部${label}，共${systemCount}${unit}`}
+          disabled={busy || systemCount === 0}
+          onClick={() => setConfirmRemoveAll(true)}
+          className="mt-[12px] flex w-full items-center justify-center gap-[6px] rounded-full text-[15px] font-semibold disabled:opacity-40"
+          style={{ minHeight: 50, background: "#fdf0ef", color: "#b42318" }}
+        >
+          <Icon name="trash" size={17} />
+          {systemCount === 0 ? `${label}已全部去除` : `去除全部${label}（${systemCount} ${unit}）`}
+        </button>
+      )}
+
+      <div className="mt-[20px] flex items-baseline justify-between gap-3">
+        <h3 className="text-[16px] font-bold">已删除的{label}</h3>
+        {removed.length > 1 && (
+          <button
+            type="button"
+            aria-label={`恢复全部已删除的${label}，共${removed.length}${unit}`}
+            disabled={busy}
+            onClick={onRestoreAll}
+            className="shrink-0 rounded-full px-[14px] text-[13px] font-semibold disabled:opacity-50"
+            style={{ minHeight: 36, background: "rgba(120,120,128,0.12)" }}
+          >
+            全部恢复
+          </button>
+        )}
+      </div>
+      {removed.length === 0 ? (
+        <p className="mt-[10px] text-[13.5px]" style={{ color: "var(--dim)" }}>
+          还没有删除的{label}。
+        </p>
+      ) : (
+        <div className="group-card mt-[10px] px-4 py-1">
+          {removed.map((item, i) => (
+            <div
+              key={item.key}
+              className={`flex items-center gap-3 py-[10px] ${i === removed.length - 1 ? "" : "hairline-b"}`}
+              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 52px" }}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-medium leading-snug">{item.name}</span>
+                <span className="mt-0.5 block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
+                  {MEAL_LABEL[item.mealType]}{item.sub ? ` · ${item.sub}` : ""}
+                </span>
+              </span>
+              <button
+                type="button"
+                aria-label={`恢复${item.name}`}
+                disabled={busy}
+                onClick={() => onRestoreOne(item)}
+                className="shrink-0 rounded-full bg-white px-[14px] text-[13px] font-semibold disabled:opacity-50"
+                style={{ minHeight: 36, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
+              >
+                恢复
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </Sheet>
   );
 }
@@ -7910,9 +8275,18 @@ function comboPairingLabel(combo: Combo, recipes: Recipe[] = []): string {
       active.filter((i) => zoneOf(i.category) === "蛋白质").sort((a, b) => b.protein - a.protein)[0] ?? null;
     const vegItem =
       active.filter((i) => zoneOf(i.category) === "蔬菜").sort((a, b) => b.grams - a.grams)[0] ?? null;
-    const parts = [stapleItem, proteinItem, vegItem]
-      .filter((i): i is ComboItem => i !== null)
-      .map((i) => clean(i.name));
+    // 豆浆/牛奶是这一顿的一部分，标题蛋白位带上，不漏写。
+    const drinkItem =
+      active.find((i) => /豆浆|牛奶|燕麦奶/.test(i.name) && i !== proteinItem) ?? null;
+    const parts = [
+      stapleItem ? clean(stapleItem.name) : null,
+      proteinItem
+        ? clean(proteinItem.name) + (drinkItem ? clean(drinkItem.name) : "")
+        : drinkItem
+          ? clean(drinkItem.name)
+          : null,
+      vegItem ? clean(vegItem.name) : null,
+    ].filter((p): p is string => p !== null);
     return parts.length > 0 ? parts.join(" + ") : combo.name;
   }
   const recipe = recipeForCombo(recipes, combo);
@@ -7960,10 +8334,14 @@ function ComboList({
   onAdd,
   onOpenRecipe,
   recipes,
+  removedCount,
+  onManageSystem,
   busy = false,
 }: {
   combos: Combo[];
   recipes: Recipe[];
+  removedCount: number;
+  onManageSystem: () => void;
   onOpenRecipe: (combo: Combo) => void;
   foods: Food[];
   expanded: number;
@@ -8036,15 +8414,44 @@ function ComboList({
           {visible.length}套
         </span>
       </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-label={`去除或恢复系统套餐，已删除${removedCount}套`}
+          onClick={onManageSystem}
+          className="flex items-center gap-[6px] rounded-full px-[14px] text-[13px] font-medium"
+          style={{ minHeight: 36, background: "rgba(120,120,128,0.12)", color: "#3a3a3c" }}
+        >
+          <Icon name="trash" size={15} />
+          去除 / 恢复系统套餐
+        </button>
+        {removedCount > 0 && (
+          <span className="text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
+            已删 {removedCount} 套，可恢复
+          </span>
+        )}
+      </div>
       {visible.length === 0 && (
         <EmptyState
           icon="cloche"
           title={mealFilter !== "all" ? `${MEAL_LABEL[mealFilter]}还没有套餐` : "还没有套餐"}
-          sub="粘贴一段博主食谱文字，拆开挑着要，就能建一套自己的搭配。"
+          sub={
+            combos.length === 0 && removedCount > 0
+              ? "系统套餐已去除，删掉的不会自己回来。想找回点下面恢复，也可以建一套自己的搭配。"
+              : "粘贴一段博主食谱文字，拆开挑着要，就能建一套自己的搭配。"
+          }
           actionLabel="添加套餐"
           onAction={onAdd}
-          secondaryLabel={mealFilter !== "all" ? "查看全部套餐" : undefined}
-          onSecondary={mealFilter !== "all" ? () => setMealFilter("all") : undefined}
+          secondaryLabel={
+            mealFilter !== "all" ? "查看全部套餐" : removedCount > 0 ? "恢复系统套餐" : undefined
+          }
+          onSecondary={
+            mealFilter !== "all"
+              ? () => setMealFilter("all")
+              : removedCount > 0
+                ? onManageSystem
+                : undefined
+          }
         />
       )}
       <div className="space-y-[10px]">

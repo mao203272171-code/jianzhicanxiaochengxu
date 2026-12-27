@@ -1,5 +1,5 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import * as schema from "./schema";
 
 // ---------- shared shapes ----------
@@ -1703,7 +1703,7 @@ function weekNutritionCheck(
     }
   }
   const avgFiber = days.length > 0 ? fiberTotal / days.length : 0;
-  if (avgFiber < 25) issues.push(`日均纤维约 ${Math.round(avgFiber)}g，未到 25g`);
+  if (avgFiber < 24.5) issues.push(`日均纤维约 ${Math.round(avgFiber)}g，未到 25g`);
   // 科学搭配一周 ≥25 种；余量优先买菜种类集中是目标，只守 18 种
   // 多样性底线，不按 25 种罚它。
   const varietyFloor = settings.pairingMode === "leftover" ? 18 : 25;
@@ -1808,7 +1808,7 @@ function generateWeek(
       // 压过热量偏差（此前 2.5/种把日均差 185 的周选了出来）；
       // 科学搭配反过来奖励多样性。
       quality:
-        deviation + shortfall * 3 + check.penalty +
+        deviation * 2 + shortfall * 3 + check.penalty +
         (settings.pairingMode === "leftover"
           ? check.variety * 1.2
           : -Math.min(check.variety, 42) * 0.6),
@@ -2621,8 +2621,8 @@ function recipeUnavailableReason(items: ComboItem[], foods: Food[]): string | nu
   return problems.length > 0 ? problems.join("、") : null;
 }
 
-function buildRecipes(foods: Food[]): Recipe[] {
-  return RECIPES.map((def) => {
+function buildRecipes(foods: Food[], removedRecipeIds: Set<string> = new Set()): Recipe[] {
+  return RECIPES.filter((def) => !removedRecipeIds.has(def[0])).map((def) => {
     const [id, name, mealType, , , tags, , , dishDef, stapleDef] = def;
     const category = recipeCategoryOf(def);
     const oneDish = category === "汤类" || category === "炒饭拌饭" || category === "焖菜";
@@ -2652,6 +2652,129 @@ function buildRecipes(foods: Food[]): Recipe[] {
       unavailableReason: recipeUnavailableReason(all, foods),
     };
   });
+}
+
+// ---------- 系统食谱 / 系统套餐删除与恢复（2026-12-27 用户定）----------
+// 系统食谱是代码里的静态库，删了记 id 进 kv removed_system_recipes，
+// 之后 buildRecipes 不再返回、applyRecipe/favoriteRecipe 拒绝，
+// 同步逻辑也不再把对应套餐塞回来；恢复就是去掉这个记录。
+// 系统套餐是数据库行，删之前把整套快照（名字/来源/餐次/食材含
+// 划掉状态）存进 kv removed_system_combos 再删行，恢复按快照原样
+// 插回。删食谱连带删对应系统套餐（同名同餐次），恢复任一边，
+// 另一边一起回来；用户自建/收藏的套餐不动。
+const removedComboSnapshotSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  source: z.string().max(20),
+  mealType: mealTypeEnum,
+  items: z.array(comboItemSchema).max(12),
+});
+type RemovedComboSnapshot = z.infer<typeof removedComboSnapshotSchema>;
+
+function systemComboKey(mealType: MealType, name: string): string {
+  return `${mealType}:${name}`;
+}
+
+async function loadRemovedRecipeIds(ctx: Ctx): Promise<Set<string>> {
+  const raw = await kvGet(ctx, "removed_system_recipes");
+  if (!raw) return new Set();
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    const valid = new Set(RECIPES.map((d) => d[0]));
+    return new Set(parsed.filter((x): x is string => typeof x === "string" && valid.has(x)));
+  } catch {
+    return new Set();
+  }
+}
+
+async function saveRemovedRecipeIds(ctx: Ctx, ids: Set<string>): Promise<void> {
+  await kvSet(ctx, "removed_system_recipes", JSON.stringify([...ids]));
+}
+
+async function loadRemovedCombos(ctx: Ctx): Promise<RemovedComboSnapshot[]> {
+  const raw = await kvGet(ctx, "removed_system_combos");
+  if (!raw) return [];
+  try {
+    const parsed = z.array(removedComboSnapshotSchema).safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveRemovedCombos(ctx: Ctx, snapshots: RemovedComboSnapshot[]): Promise<void> {
+  await kvSet(ctx, "removed_system_combos", JSON.stringify(snapshots));
+}
+
+/** 删系统套餐：先存快照（同名同餐次只留最新一份）再删行，恢复靠快照。 */
+async function removePresetCombos(ctx: Ctx, targets: Combo[]): Promise<number> {
+  const presets = targets.filter((c) => c.isPreset);
+  if (presets.length === 0) return 0;
+  const snapshots = await loadRemovedCombos(ctx);
+  for (const combo of presets) {
+    const snapshot: RemovedComboSnapshot = {
+      name: combo.name,
+      source: combo.source,
+      mealType: combo.mealType,
+      items: combo.items,
+    };
+    const idx = snapshots.findIndex(
+      (s) => systemComboKey(s.mealType, s.name) === systemComboKey(combo.mealType, combo.name),
+    );
+    if (idx >= 0) snapshots[idx] = snapshot;
+    else snapshots.push(snapshot);
+  }
+  await saveRemovedCombos(ctx, snapshots);
+  const db = ctx.db<typeof schema>();
+  const ids = presets.map((c) => c.id);
+  for (let i = 0; i < ids.length; i += 100) {
+    await db.delete(schema.combos).where(inArray(schema.combos.id, ids.slice(i, i + 100)));
+  }
+  return presets.length;
+}
+
+/**
+ * 恢复已删系统套餐：按快照原样插回（已有同名同餐次同食材的系统
+ * 套餐不重复插），并把对应系统食谱的删除记录一并去掉，食谱和
+ * 套餐一起回来。返回恢复了几套。
+ */
+async function restoreRemovedCombos(
+  ctx: Ctx,
+  predicate: (snapshot: RemovedComboSnapshot) => boolean,
+): Promise<number> {
+  const snapshots = await loadRemovedCombos(ctx);
+  const selected = snapshots.filter(predicate);
+  if (selected.length === 0) return 0;
+  const combos = await loadCombos(ctx);
+  const existing = new Set(
+    combos
+      .filter((c) => c.isPreset)
+      .map((c) => `${systemComboKey(c.mealType, c.name)}|${comboItemSignature(c.items)}`),
+  );
+  const values = selected
+    .filter(
+      (s) => !existing.has(`${systemComboKey(s.mealType, s.name)}|${comboItemSignature(s.items)}`),
+    )
+    .map((s) => ({
+      name: s.name,
+      source: s.source,
+      mealType: s.mealType,
+      items: JSON.stringify(s.items),
+      isPreset: 1,
+    }));
+  const db = ctx.db<typeof schema>();
+  for (let i = 0; i < values.length; i += 100) {
+    await db.insert(schema.combos).values(values.slice(i, i + 100));
+  }
+  await saveRemovedCombos(ctx, snapshots.filter((s) => !selected.includes(s)));
+  const removedIds = await loadRemovedRecipeIds(ctx);
+  let changed = false;
+  for (const s of selected) {
+    const def = RECIPES.find((d) => d[1] === s.name && d[2] === s.mealType);
+    if (def && removedIds.delete(def[0])) changed = true;
+  }
+  if (changed) await saveRemovedRecipeIds(ctx, removedIds);
+  return selected.length;
 }
 
 function recipeComboItems(def: RecipeDef, foods: Food[]): ComboItem[] {
@@ -3131,7 +3254,17 @@ async function syncAllRecipeCombosV1(ctx: Ctx, foods: Food[]): Promise<void> {
   const db = ctx.db<typeof schema>();
   const combos = await loadCombos(ctx);
   const existing = new Set(combos.map((c) => `${c.mealType}:${c.name}`));
-  const values = RECIPES.filter((def) => !existing.has(`${def[2]}:${def[1]}`)).map((def) => ({
+  // 用户删掉的系统食谱/套餐不再塞回（removed_system_* 记录）。
+  const removedRecipeIds = await loadRemovedRecipeIds(ctx);
+  const removedComboKeys = new Set(
+    (await loadRemovedCombos(ctx)).map((s) => systemComboKey(s.mealType, s.name)),
+  );
+  const values = RECIPES.filter(
+    (def) =>
+      !existing.has(`${def[2]}:${def[1]}`) &&
+      !removedRecipeIds.has(def[0]) &&
+      !removedComboKeys.has(systemComboKey(def[2], def[1])),
+  ).map((def) => ({
     name: def[1],
     source: "食谱全拼",
     mealType: def[2],
@@ -3269,11 +3402,15 @@ async function syncBreakfastExpandV1(ctx: Ctx, foods: Food[]): Promise<void> {
   const signatures = new Set(
     breakfast.map((c) => c.items.map((i) => i.name).sort().join("|")),
   );
+  const removedComboKeys = new Set(
+    (await loadRemovedCombos(ctx)).map((s) => systemComboKey(s.mealType, s.name)),
+  );
   const values: { name: string; source: string; mealType: MealType; items: string; isPreset: number }[] = [];
   for (const [name, defItems] of BREAKFAST_EXPAND_DEFS) {
     if (breakfast.length + values.length >= 65) break;
     const signature = defItems.map(([n]) => n).sort().join("|");
     if (names.has(name) || signatures.has(signature)) continue;
+    if (removedComboKeys.has(systemComboKey("breakfast", name))) continue;
     names.add(name);
     signatures.add(signature);
     values.push({
@@ -3443,14 +3580,19 @@ async function seedPresetCombos(ctx: Ctx, foods: Food[]): Promise<void> {
   const seeded = await kvGet(ctx, "combos_seeded");
   if (seeded) return;
   const db = ctx.db<typeof schema>();
-  const values = DEFAULT_COMBOS.map(([name, source, mealType, items]) => ({
+  const removedComboKeys = new Set(
+    (await loadRemovedCombos(ctx)).map((s) => systemComboKey(s.mealType, s.name)),
+  );
+  const values = DEFAULT_COMBOS.filter(
+    ([name, , mealType]) => !removedComboKeys.has(systemComboKey(mealType, name)),
+  ).map(([name, source, mealType, items]) => ({
     name,
     source,
     mealType,
     items: JSON.stringify(resolveComboItems(items, foods)),
     isPreset: 1,
   }));
-  await db.insert(schema.combos).values(values);
+  if (values.length > 0) await db.insert(schema.combos).values(values);
   await kvSet(ctx, "combos_seeded", "1");
   await kvSet(ctx, "combos60_v2", "1");
 }
@@ -3499,8 +3641,14 @@ async function syncDefaultCombos60(ctx: Ctx, foods: Food[]): Promise<void> {
       await db.update(schema.combos).set({ isPreset: 0 }).where(eq(schema.combos.id, combo.id));
     }
   }
+  const removedComboKeys = new Set(
+    (await loadRemovedCombos(ctx)).map((s) => systemComboKey(s.mealType, s.name)),
+  );
   for (const [name, source, mealType, defItems] of DEFAULT_COMBOS) {
     const existing = presets.find((c) => c.name === name && c.mealType === mealType);
+    if (!existing && removedComboKeys.has(systemComboKey(mealType, name))) {
+      continue;
+    }
     if (!existing) {
       await db.insert(schema.combos).values({
         name,
@@ -3866,17 +4014,17 @@ function goalFactor(settings: Settings): number {
 
 function stapleCapGrams(name: string, mealType: MealType, settings: Settings): number {
   const f = goalFactor(settings);
-  if (name.includes("燕麦片")) return Math.round(40 * f);
-  if (name.includes("全麦面包") || name.includes("馒头")) return Math.round(80 * f);
+  if (name.includes("燕麦片")) return Math.round(50 * f);
+  if (name.includes("全麦面包") || name.includes("馒头")) return Math.round(90 * f);
   if (name.includes("粥")) return Math.min(300, Math.round(250 * f));
   if (name.includes("粉丝")) return Math.round(50 * f);
   if (name.includes("饺子皮")) return Math.round(90 * f);
   if (name.includes("魔芋")) return 200;
   if (/土豆|山药|玉米|红薯|紫薯|南瓜|芋头|莲藕/.test(name)) {
-    return Math.round((mealType === "dinner" ? 150 : 200) * f);
+    return Math.round((mealType === "dinner" ? 170 : 220) * f);
   }
-  if (mealType === "dinner") return Math.round(120 * f);
-  if (mealType === "lunch") return Math.round((settings.preference === "lowCarb" ? 110 : 150) * f);
+  if (mealType === "dinner") return Math.round(130 * f);
+  if (mealType === "lunch") return Math.round((settings.preference === "lowCarb" ? 125 : 160) * f);
   return Math.round(150 * f);
 }
 
@@ -3896,7 +4044,7 @@ function normalizePortionGrams(
     }
   };
   const f = goalFactor(settings);
-  const meatCap = Math.round((mealType === "dinner" ? 110 : mealType === "snack" ? 100 : 150) * f);
+  const meatCap = Math.round((mealType === "dinner" ? 120 : mealType === "snack" ? 100 : 160) * f);
   capGroup(
     (r) => r.food.category === "蔬菜" && !isFruit(r.food.name),
     mealType === "lunch" ? 250 : 200,
@@ -3991,8 +4139,8 @@ function normalizePortionGrams(
       if (/牛奶|燕麦奶|椰子水|拿铁/.test(name)) return 250;
       if (/酸奶/.test(name)) return 200;
       if (/豆腐/.test(name)) return 200;
-      if (/豆干|香干/.test(name)) return 100;
-      if (/千张/.test(name)) return 80;
+      if (/豆干|香干/.test(name)) return 110;
+      if (/千张/.test(name)) return 90;
       if (/火腿|香肠|腊/.test(name)) return 60;
       if (/奶酪|蛋白粉/.test(name)) return 30;
       return Math.round(150 * f);
@@ -4021,7 +4169,7 @@ function normalizePortionGrams(
     (r) =>
       r.food.category === "蛋白质" &&
       !/豆浆|牛奶|酸奶|燕麦奶|椰子水|拿铁|奶酪|蛋白粉/.test(r.food.name),
-    Math.round((mealType === "lunch" ? 220 : mealType === "dinner" ? 180 : 160) * f),
+    Math.round((mealType === "lunch" ? 240 : mealType === "dinner" ? 200 : 180) * f),
   );
   return grams.map((g) => Math.max(5, Math.round(g / 5) * 5));
 }
@@ -4347,6 +4495,13 @@ const stateResponse = z.object({
   missing: z.string().nullable(),
   combos: z.array(comboSchema),
   recipes: z.array(recipeSchema),
+  // 已删除的系统食谱/套餐（删了不回来，可在食谱/套餐页恢复）。
+  removedRecipes: z.array(
+    z.object({ id: z.string(), name: z.string(), mealType: mealTypeEnum }),
+  ),
+  removedCombos: z.array(
+    z.object({ name: z.string(), source: z.string(), mealType: mealTypeEnum }),
+  ),
   shoppingChecked: z.array(z.string()),
   weight: weightSchema,
   appearance: z.enum(["aurora", "cream", "plain"]),
@@ -4382,7 +4537,27 @@ export const Actions = {
           if (Array.isArray(parsed)) fridge = parsed.filter((x): x is string => typeof x === "string");
         } catch { fridge = []; }
       }
-      return { ...base, recipes: buildRecipes(base.foods), shoppingChecked, weight: await loadWeight(ctx), appearance, fridge };
+      const removedRecipeIds = await loadRemovedRecipeIds(ctx);
+      const removedRecipes = RECIPES.filter((d) => removedRecipeIds.has(d[0])).map((d) => ({
+        id: d[0],
+        name: d[1],
+        mealType: d[2],
+      }));
+      const removedCombos = (await loadRemovedCombos(ctx)).map((s) => ({
+        name: s.name,
+        source: s.source,
+        mealType: s.mealType,
+      }));
+      return {
+        ...base,
+        recipes: buildRecipes(base.foods, removedRecipeIds),
+        removedRecipes,
+        removedCombos,
+        shoppingChecked,
+        weight: await loadWeight(ctx),
+        appearance,
+        fridge,
+      };
     },
   }),
 
@@ -5143,14 +5318,165 @@ export const Actions = {
   }),
 
   deleteCombo: defineAction({
-    description: "Deletes one saved combo.",
+    description: "Deletes one saved combo; a system (preset) combo is snapshotted first so it stays deleted and can be restored from the combos page.",
     request: z.object({ id: z.number().int() }),
-    response: z.object({ ok: z.boolean() }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
     async handler(ctx, args) {
+      const combos = await loadCombos(ctx);
+      const combo = combos.find((c) => c.id === args.id);
+      if (!combo) return { ok: false, message: "这套套餐不存在了" };
+      if (combo.isPreset) {
+        await removePresetCombos(ctx, [combo]);
+        ctx.invalidateQueries();
+        return { ok: true, message: `系统套餐「${combo.name}」已删除，不会再回来，可在套餐页恢复` };
+      }
       const db = ctx.db<typeof schema>();
       await db.delete(schema.combos).where(eq(schema.combos.id, args.id));
       ctx.invalidateQueries();
-      return { ok: true };
+      return { ok: true, message: "套餐已删除" };
+    },
+  }),
+
+  deleteSystemRecipe: defineAction({
+    description: "Deletes one system recipe and its matching system combo; both stay deleted (not re-seeded) and can be restored from the recipe page. Personal/favorited combos are untouched.",
+    request: z.object({ recipeId: z.string().trim().min(1).max(20) }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      const def = RECIPES.find((d) => d[0] === args.recipeId);
+      if (!def) return { ok: false, message: "这道食谱不存在了" };
+      const removedIds = await loadRemovedRecipeIds(ctx);
+      if (removedIds.has(def[0])) return { ok: false, message: `「${def[1]}」已经删过了` };
+      removedIds.add(def[0]);
+      await saveRemovedRecipeIds(ctx, removedIds);
+      const combos = await loadCombos(ctx);
+      const matching = combos.filter(
+        (c) => c.isPreset && c.name === def[1] && c.mealType === def[2],
+      );
+      const removedCombos = await removePresetCombos(ctx, matching);
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        message:
+          removedCombos > 0
+            ? `「${def[1]}」和对应系统套餐已删除，不会再回来，可在食谱页恢复`
+            : `「${def[1]}」已删除，不会再回来，可在食谱页恢复`,
+      };
+    },
+  }),
+
+  removeAllSystemRecipes: defineAction({
+    description: "Removes every system recipe and the matching lunch/dinner system combos; breakfast/snack combos and personal combos stay. Restorable from the recipe page.",
+    request: z.object({}),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx) {
+      const removedIds = await loadRemovedRecipeIds(ctx);
+      const before = removedIds.size;
+      for (const def of RECIPES) removedIds.add(def[0]);
+      await saveRemovedRecipeIds(ctx, removedIds);
+      const recipeKeys = new Set(RECIPES.map((d) => systemComboKey(d[2], d[1])));
+      const combos = await loadCombos(ctx);
+      const matching = combos.filter(
+        (c) => c.isPreset && recipeKeys.has(systemComboKey(c.mealType, c.name)),
+      );
+      const removedCombos = await removePresetCombos(ctx, matching);
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        message: `系统食谱已全部去除（${removedIds.size - before} 道新删、对应套餐 ${removedCombos} 套），不会再回来，可在食谱页恢复`,
+      };
+    },
+  }),
+
+  removeAllSystemCombos: defineAction({
+    description: "Removes every system (preset) combo, snapshotting each so none come back and all can be restored; recipes and personal combos stay.",
+    request: z.object({}),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx) {
+      const combos = await loadCombos(ctx);
+      const removed = await removePresetCombos(ctx, combos);
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        message:
+          removed > 0
+            ? `系统套餐已全部去除（${removed} 套），不会再回来，可在套餐页恢复`
+            : "已经没有系统套餐了",
+      };
+    },
+  }),
+
+  restoreSystemRecipe: defineAction({
+    description: "Restores one deleted system recipe together with its matching deleted system combo, if any.",
+    request: z.object({ recipeId: z.string().trim().min(1).max(20) }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      const def = RECIPES.find((d) => d[0] === args.recipeId);
+      if (!def) return { ok: false, message: "这道食谱不存在了" };
+      const removedIds = await loadRemovedRecipeIds(ctx);
+      const wasRemoved = removedIds.delete(def[0]);
+      if (wasRemoved) await saveRemovedRecipeIds(ctx, removedIds);
+      const restoredCombos = await restoreRemovedCombos(
+        ctx,
+        (s) => s.name === def[1] && s.mealType === def[2],
+      );
+      ctx.invalidateQueries();
+      if (!wasRemoved && restoredCombos === 0) {
+        return { ok: false, message: `「${def[1]}」不在已删除里` };
+      }
+      return {
+        ok: true,
+        message:
+          restoredCombos > 0
+            ? `「${def[1]}」和对应套餐已恢复`
+            : `「${def[1]}」已恢复`,
+      };
+    },
+  }),
+
+  restoreSystemCombo: defineAction({
+    description: "Restores one deleted system combo from its snapshot, together with its matching system recipe if that was deleted too.",
+    request: z.object({ name: z.string().trim().min(1).max(60), mealType: mealTypeEnum }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      const restored = await restoreRemovedCombos(
+        ctx,
+        (s) => s.name === args.name && s.mealType === args.mealType,
+      );
+      ctx.invalidateQueries();
+      return restored > 0
+        ? { ok: true, message: `系统套餐「${args.name}」已恢复` }
+        : { ok: false, message: "这套不在已删除里" };
+    },
+  }),
+
+  restoreAllSystemContent: defineAction({
+    description: "Restores all deleted system recipes (with their combos) or all deleted system combos, depending on scope.",
+    request: z.object({ scope: z.enum(["recipes", "combos"]) }),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      if (args.scope === "recipes") {
+        const removedIds = await loadRemovedRecipeIds(ctx);
+        const count = removedIds.size;
+        await saveRemovedRecipeIds(ctx, new Set());
+        const recipeKeys = new Set(RECIPES.map((d) => systemComboKey(d[2], d[1])));
+        const restoredCombos = await restoreRemovedCombos(ctx, (s) =>
+          recipeKeys.has(systemComboKey(s.mealType, s.name)),
+        );
+        ctx.invalidateQueries();
+        return {
+          ok: true,
+          message:
+            count > 0 || restoredCombos > 0
+              ? `系统食谱已全部恢复（${count} 道、对应套餐 ${restoredCombos} 套）`
+              : "没有已删除的系统食谱",
+        };
+      }
+      const restored = await restoreRemovedCombos(ctx, () => true);
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        message: restored > 0 ? `系统套餐已全部恢复（${restored} 套）` : "没有已删除的系统套餐",
+      };
     },
   }),
 
@@ -5222,6 +5548,9 @@ export const Actions = {
     async handler(ctx, args) {
       const def = RECIPES.find((d) => d[0] === args.recipeId);
       if (!def) return { ok: false, missing: "这道食谱不存在了。", kcal: 0 };
+      if ((await loadRemovedRecipeIds(ctx)).has(def[0])) {
+        return { ok: false, missing: "这道系统食谱已删除，先在食谱页恢复再加入。", kcal: 0 };
+      }
       const state = await ensureState(ctx, args.date, args.weekdayIndex);
       // 成品菜算蛋白一道菜不拆，另配主食和蔬菜；无肉的菜补一份肉鱼虾。
       const items = completeComboItems(recipeComboItems(def, state.foods), def[2], state.foods, def[1], true);
@@ -5265,6 +5594,9 @@ export const Actions = {
     async handler(ctx, args) {
       const def = RECIPES.find((d) => d[0] === args.recipeId);
       if (!def) return { ok: false, exists: false, message: "这道食谱不存在了" };
+      if ((await loadRemovedRecipeIds(ctx)).has(def[0])) {
+        return { ok: false, exists: false, message: "这道系统食谱已删除，先在食谱页恢复再收藏" };
+      }
       const foods = await loadFoods(ctx);
       const items = completeComboItems(recipeComboItems(def, foods), def[2], foods, def[1], true);
       const unavailable = recipeUnavailableReason(items, foods);
