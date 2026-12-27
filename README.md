@@ -41,7 +41,7 @@ docker compose up -d --build
 - `standalone/` 独立运行层（本地 / Docker 共用，含 SDK 兼容垫片）
 - `bun.lock` / `standalone/bun.lock` 依赖锁定
 
-食谱实物图在仓库里以 `client/src/assets/recipes/*.webp.b64` 文本形式存放
+食谱与套餐实物图在仓库里以 `client/src/assets/{recipes,combos}/*.webp.b64` 文本形式存放
 （上传通道只支持 UTF-8 文件），构建时由 `standalone/src/decode-assets.ts`
 自动解码还原为 `.webp`，无需手动处理。
 

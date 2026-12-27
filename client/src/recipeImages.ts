@@ -1,4 +1,4 @@
-// 食谱成品菜实拍图：278 道每道一张真实成品图，与服务端食谱 id 一一对应。
+// 食谱成品菜实拍图：439 道每道一张真实成品图，与服务端食谱 id 一一对应。
 // 小红书原帖图片在未登录状态下无法取得（短链打开为登录墙），按用户要求
 // 全部换别家实物成品图：经图片搜索逐道找对应菜的实拍，下载后裁方图、
 // 锐化优化转 webp 存本地；逐张验图，不对版/带字/水印/拼图的已换图。
@@ -281,6 +281,167 @@ import y075 from "./assets/recipes/y075.webp"; // 家常紫甘蓝炒蛋
 import y076 from "./assets/recipes/y076.webp"; // 家常西兰苔炒肉
 import y077 from "./assets/recipes/y077.webp"; // 家常海鲜菇豆腐煲
 import y078 from "./assets/recipes/y078.webp"; // 番茄牛肉饭
+import z001 from "./assets/recipes/z001.webp"; // 低脂麻婆豆腐牛肉饭
+import z002 from "./assets/recipes/z002.webp"; // 鱼香鸡丝茄子饭
+import z003 from "./assets/recipes/z003.webp"; // 低脂宫保鸡丁饭
+import z004 from "./assets/recipes/z004.webp"; // 少油水煮牛肉饭
+import z005 from "./assets/recipes/z005.webp"; // 藤椒鸡腿肉菜心饭
+import z006 from "./assets/recipes/z006.webp"; // 酸辣番茄鱼片饭
+import z007 from "./assets/recipes/z007.webp"; // 川香回锅鸡腿肉饭
+import z008 from "./assets/recipes/z008.webp"; // 干煸四季豆牛肉饭
+import z009 from "./assets/recipes/z009.webp"; // 蒜蓉粉丝蒸虾
+import z010 from "./assets/recipes/z010.webp"; // 豆豉蒸排骨
+import z011 from "./assets/recipes/z011.webp"; // 粉蒸牛肉
+import z012 from "./assets/recipes/z012.webp"; // 剁椒蒸龙利鱼
+import z013 from "./assets/recipes/z013.webp"; // 香菇蒸鸡胸肉
+import z014 from "./assets/recipes/z014.webp"; // 南瓜蒸鸡腿肉
+import z015 from "./assets/recipes/z015.webp"; // 山药蒸肉饼
+import z016 from "./assets/recipes/z016.webp"; // 冬瓜蒸虾仁
+import z017 from "./assets/recipes/z017.webp"; // 西兰花虾仁蒸蛋
+import z018 from "./assets/recipes/z018.webp"; // 娃娃菜蒸鸡肉卷
+import z019 from "./assets/recipes/z019.webp"; // 番茄蒸鳕鱼
+import z020 from "./assets/recipes/z020.webp"; // 香菇豆腐蒸鸡蛋
+import z021 from "./assets/recipes/z021.webp"; // 莲藕蒸肉丸
+import z022 from "./assets/recipes/z022.webp"; // 蒜蓉蒸巴沙鱼
+import z023 from "./assets/recipes/z023.webp"; // 秋葵虾滑蒸蛋
+import z024 from "./assets/recipes/z024.webp"; // 白萝卜蒸牛肉
+import z025 from "./assets/recipes/z025.webp"; // 丝瓜蒸虾仁豆腐
+import z026 from "./assets/recipes/z026.webp"; // 白菜豆腐鸡肉丸
+import z027 from "./assets/recipes/z027.webp"; // 菌菇蒸鲈鱼
+import z028 from "./assets/recipes/z028.webp"; // 西葫芦蒸鸡肉饼
+import z029 from "./assets/recipes/z029.webp"; // 豆腐蒸瘦肉末
+import z030 from "./assets/recipes/z030.webp"; // 芋头蒸排骨
+import z031 from "./assets/recipes/z031.webp"; // 生菜牛肉口蘑饭
+import z032 from "./assets/recipes/z032.webp"; // 西葫芦牛肉胡萝卜饭
+import z033 from "./assets/recipes/z033.webp"; // 牛肉西兰花玉米饭
+import z034 from "./assets/recipes/z034.webp"; // 包菜牛肉鸡蛋饭
+import z035 from "./assets/recipes/z035.webp"; // 西兰花虾仁炒口蘑
+import z036 from "./assets/recipes/z036.webp"; // 洋葱青椒炒牛肉
+import z037 from "./assets/recipes/z037.webp"; // 西葫芦木耳炒鸡蛋
+import z038 from "./assets/recipes/z038.webp"; // 荷兰豆山药木耳小炒
+import z039 from "./assets/recipes/z039.webp"; // 彩椒芦笋炒鸡胸肉丁
+import z040 from "./assets/recipes/z040.webp"; // 口蘑炒鸡腿肉
+import z041 from "./assets/recipes/z041.webp"; // 西兰花炒牛肉
+import z042 from "./assets/recipes/z042.webp"; // 豆腐虾仁煲
+import z043 from "./assets/recipes/z043.webp"; // 香菇蒸鸡蛋肉饼
+import z044 from "./assets/recipes/z044.webp"; // 青椒炒里脊
+import z045 from "./assets/recipes/z045.webp"; // 番茄豆皮掉秤汤
+import z046 from "./assets/recipes/z046.webp"; // 菌菇豆腐虾仁鸡蛋汤
+import z047 from "./assets/recipes/z047.webp"; // 紫菜虾皮荷包蛋汤
+import z048 from "./assets/recipes/z048.webp"; // 生菜鸡蛋豆腐汤
+import z049 from "./assets/recipes/z049.webp"; // 低卡豆腐三鲜汤
+import z050 from "./assets/recipes/z050.webp"; // 冬瓜鸡肉丸子汤
+import z051 from "./assets/recipes/z051.webp"; // 冬瓜口蘑鸡蛋汤
+import z052 from "./assets/recipes/z052.webp"; // 番茄豆腐虾
+import z053 from "./assets/recipes/z053.webp"; // 蒜香生菜鸡胸
+import z054 from "./assets/recipes/z054.webp"; // 黄瓜鸡丝
+import z055 from "./assets/recipes/z055.webp"; // 三文鱼配芦笋
+import z056 from "./assets/recipes/z056.webp"; // 冬瓜虾仁汤
+import z057 from "./assets/recipes/z057.webp"; // 西兰花炒口蘑
+import z058 from "./assets/recipes/z058.webp"; // 鸡胸蔬菜沙拉
+import z059 from "./assets/recipes/z059.webp"; // 木耳黄瓜鸡丝
+import z060 from "./assets/recipes/z060.webp"; // 洋葱牛肉粒
+import z061 from "./assets/recipes/z061.webp"; // 生菜包牛肉末
+import z062 from "./assets/recipes/z062.webp"; // 番茄龙利鱼
+import z063 from "./assets/recipes/z063.webp"; // 西芹百合虾仁
+import z064 from "./assets/recipes/z064.webp"; // 海带鸡丝
+import z065 from "./assets/recipes/z065.webp"; // 茄汁豆腐鸡丸
+import z066 from "./assets/recipes/z066.webp"; // 白菜豆腐汤
+import z067 from "./assets/recipes/z067.webp"; // 玉米笋炒鸡胸
+import z068 from "./assets/recipes/z068.webp"; // 油麦菜牛肉片
+import z069 from "./assets/recipes/z069.webp"; // 番茄蘑菇烩蛋
+import z070 from "./assets/recipes/z070.webp"; // 丝瓜虾仁汤
+import z071 from "./assets/recipes/z071.webp"; // 香煎豆腐青菜
+import z072 from "./assets/recipes/z072.webp"; // 藜麦鸡胸能量碗
+import z073 from "./assets/recipes/z073.webp"; // 鸡胸白菜卷
+import z074 from "./assets/recipes/z074.webp"; // 魔芋结鸡丁
+import z075 from "./assets/recipes/z075.webp"; // 西兰花鸡蛋沙拉
+import z076 from "./assets/recipes/z076.webp"; // 冬瓜海带虾皮汤
+import z077 from "./assets/recipes/z077.webp"; // 肉末豆腐蒸蛋
+import z078 from "./assets/recipes/z078.webp"; // 彩椒口蘑炒牛肉
+import z079 from "./assets/recipes/z079.webp"; // 青椒香干炒肉
+import z080 from "./assets/recipes/z080.webp"; // 山药胡萝卜炖鸡
+import z081 from "./assets/recipes/z081.webp"; // 莴笋木耳炒鸡蛋
+import z082 from "./assets/recipes/z082.webp"; // 蒜蓉小青菜
+import z083 from "./assets/recipes/z083.webp"; // 白菜香菇鸡肉丸汤
+import z084 from "./assets/recipes/z084.webp"; // 西葫芦胡萝卜牛肉烩饭
+import z085 from "./assets/recipes/z085.webp"; // 彩椒牛肉烩饭
+import z086 from "./assets/recipes/z086.webp"; // 西兰花口蘑鸡胸烩饭
+import z087 from "./assets/recipes/z087.webp"; // 包菜鸡蛋牛肉烩饭
+import z088 from "./assets/recipes/z088.webp"; // 香菇蒸滑鸡
+import z089 from "./assets/recipes/z089.webp"; // 菠菜鸡蛋牛肉末炒饭
+import z090 from "./assets/recipes/z090.webp"; // 口蘑四季豆鸡腿肉炒饭
+import z091 from "./assets/recipes/z091.webp"; // 西兰花口蘑虾仁炒饭
+import z092 from "./assets/recipes/z092.webp"; // 彩椒生菜牛肉炒饭
+import z093 from "./assets/recipes/z093.webp"; // 芦笋口蘑鸡腿肉炒饭
+import z094 from "./assets/recipes/z094.webp"; // 豆角牛肉末炒饭
+import z095 from "./assets/recipes/z095.webp"; // 葱烧鸡腿肉
+import z096 from "./assets/recipes/z096.webp"; // 青椒炒千张
+import z097 from "./assets/recipes/z097.webp"; // 包菜烧豆腐
+import z098 from "./assets/recipes/z098.webp"; // 虾仁西兰花
+import z099 from "./assets/recipes/z099.webp"; // 香菇炒小油菜
+import z100 from "./assets/recipes/z100.webp"; // 土豆青椒炒鸡肉
+import z101 from "./assets/recipes/z101.webp"; // 酸辣番茄鸡
+import z102 from "./assets/recipes/z102.webp"; // 西兰花口蘑鸡胸肉
+import z103 from "./assets/recipes/z103.webp"; // 黄瓜胡萝卜鸡肉木耳
+import z104 from "./assets/recipes/z104.webp"; // 双椒鸡
+import z105 from "./assets/recipes/z105.webp"; // 盐葱鸡肉
+import z106 from "./assets/recipes/z106.webp"; // 烧椒鸡肉
+import z107 from "./assets/recipes/z107.webp"; // 韭菜花鸡蛋炒饭
+import z108 from "./assets/recipes/z108.webp"; // 秋葵炒蛋
+import z109 from "./assets/recipes/z109.webp"; // 白玉菇炒蛋
+import z110 from "./assets/recipes/z110.webp"; // 娃娃菜火腿肠炒蛋
+import z111 from "./assets/recipes/z111.webp"; // 白菜鸡蛋焖豆腐
+import z112 from "./assets/recipes/z112.webp"; // 白萝卜丝炒蛋
+import z113 from "./assets/recipes/z113.webp"; // 韭菜花炒蛋
+import z114 from "./assets/recipes/z114.webp"; // 白玉菇火腿肠炒蛋
+import z115 from "./assets/recipes/z115.webp"; // 莴笋炒蛋
+import z116 from "./assets/recipes/z116.webp"; // 豌豆苗炒蛋
+import z117 from "./assets/recipes/z117.webp"; // 番茄香菇蒸牛肉
+import z118 from "./assets/recipes/z118.webp"; // 山药蒸排骨
+import z119 from "./assets/recipes/z119.webp"; // 娃娃菜蒸肉片
+import z120 from "./assets/recipes/z120.webp"; // 肉沫蒸蛋
+import z121 from "./assets/recipes/z121.webp"; // 番茄豆腐煲
+import z122 from "./assets/recipes/z122.webp"; // 西葫芦蒸肉丸
+import z123 from "./assets/recipes/z123.webp"; // 鲈鱼蒸蛋
+import z124 from "./assets/recipes/z124.webp"; // 时蔬蒸鸡腿
+import z125 from "./assets/recipes/z125.webp"; // 番茄鸡片焖西葫芦
+import z126 from "./assets/recipes/z126.webp"; // 香菇豆腐煲
+import z127 from "./assets/recipes/z127.webp"; // 虾仁菌菇汤菜
+import z128 from "./assets/recipes/z128.webp"; // 白灼菜心
+import z129 from "./assets/recipes/z129.webp"; // 蒜蓉金针菇
+import z130 from "./assets/recipes/z130.webp"; // 番茄豆腐焖金针菇
+import z131 from "./assets/recipes/z131.webp"; // 龙利鱼焖娃娃菜
+import z132 from "./assets/recipes/z132.webp"; // 青椒牛柳
+import z133 from "./assets/recipes/z133.webp"; // 丝瓜菌菇牛肉汤
+import z134 from "./assets/recipes/z134.webp"; // 生菜拌牛肉
+import z135 from "./assets/recipes/z135.webp"; // 潮汕牛肉汤
+import z136 from "./assets/recipes/z136.webp"; // 四季豆炒牛肉
+import z137 from "./assets/recipes/z137.webp"; // 牛肉滑蛋
+import z138 from "./assets/recipes/z138.webp"; // 凉拌牛肉
+import z139 from "./assets/recipes/z139.webp"; // 西葫芦炒牛肉
+import z140 from "./assets/recipes/z140.webp"; // 包菜鸡蛋炒鸡胸肉
+import z141 from "./assets/recipes/z141.webp"; // 荷兰豆炒鸡蛋
+import z142 from "./assets/recipes/z142.webp"; // 包菜炒鸡腿
+import z143 from "./assets/recipes/z143.webp"; // 生菜鸡蛋炒魔芋结
+import z144 from "./assets/recipes/z144.webp"; // 娃娃菜炖鸡胸肉
+import z145 from "./assets/recipes/z145.webp"; // 低脂素馅蒸饺
+import z146 from "./assets/recipes/z146.webp"; // 菠萝牛肉粒
+import z147 from "./assets/recipes/z147.webp"; // 西兰花香菇炒魔芋
+import z148 from "./assets/recipes/z148.webp"; // 杏鲍菇炒蛋
+import z149 from "./assets/recipes/z149.webp"; // 青椒牛肉丝
+import z150 from "./assets/recipes/z150.webp"; // 香菇炒青菜
+import z151 from "./assets/recipes/z151.webp"; // 凉拌鸡丝黄瓜
+import z152 from "./assets/recipes/z152.webp"; // 白菜肉丸汤
+import z153 from "./assets/recipes/z153.webp"; // 香煎三文鱼
+import z154 from "./assets/recipes/z154.webp"; // 番茄鱼片
+import z155 from "./assets/recipes/z155.webp"; // 鸡胸肉沙拉
+import z156 from "./assets/recipes/z156.webp"; // 虾仁蒸蛋豆腐
+import z157 from "./assets/recipes/z157.webp"; // 黑椒鸡胸肉沙拉
+import z158 from "./assets/recipes/z158.webp"; // 肉末豆腐
+import z159 from "./assets/recipes/z159.webp"; // 蒜蓉炒空心菜
+import z160 from "./assets/recipes/z160.webp"; // 玉米毛豆炒鸡丁
+import z161 from "./assets/recipes/z161.webp"; // 藕片炒木耳
 
 export const RECIPE_IMAGES: Record<string, string> = {
   l01, l02, l03, l04, l05, l06, l09, l10,
@@ -318,4 +479,25 @@ export const RECIPE_IMAGES: Record<string, string> = {
   y057, y058, y059, y060, y061, y062, y063, y064,
   y065, y066, y067, y068, y069, y070, y071, y072,
   y073, y074, y075, y076, y077, y078,
+  z001, z002, z003, z004, z005, z006, z007, z008,
+  z009, z010, z011, z012, z013, z014, z015, z016,
+  z017, z018, z019, z020, z021, z022, z023, z024,
+  z025, z026, z027, z028, z029, z030, z031, z032,
+  z033, z034, z035, z036, z037, z038, z039, z040,
+  z041, z042, z043, z044, z045, z046, z047, z048,
+  z049, z050, z051, z052, z053, z054, z055, z056,
+  z057, z058, z059, z060, z061, z062, z063, z064,
+  z065, z066, z067, z068, z069, z070, z071, z072,
+  z073, z074, z075, z076, z077, z078, z079, z080,
+  z081, z082, z083, z084, z085, z086, z087, z088,
+  z089, z090, z091, z092, z093, z094, z095, z096,
+  z097, z098, z099, z100, z101, z102, z103, z104,
+  z105, z106, z107, z108, z109, z110, z111, z112,
+  z113, z114, z115, z116, z117, z118, z119, z120,
+  z121, z122, z123, z124, z125, z126, z127, z128,
+  z129, z130, z131, z132, z133, z134, z135, z136,
+  z137, z138, z139, z140, z141, z142, z143, z144,
+  z145, z146, z147, z148, z149, z150, z151, z152,
+  z153, z154, z155, z156, z157, z158, z159, z160,
+  z161,
 };

@@ -22,6 +22,9 @@ type MealItem = z.infer<typeof mealItemSchema>;
 
 const mealSchema = z.object({
   mealType: mealTypeEnum,
+  // 从套餐库抽/加入的餐单带套餐名，客户端按套餐显示三种菜名；
+  // 旧餐单与手动拼的餐单无此字段。
+  comboName: z.string().max(60).optional(),
   items: z.array(mealItemSchema).min(1).max(12),
   kcal: z.number().min(0).max(20000),
   protein: z.number(),
@@ -205,14 +208,14 @@ const LDS: MealType[] = ["lunch", "dinner", "snack"];
 const BL: MealType[] = ["breakfast", "lunch"];
 const BLD: MealType[] = ["breakfast", "lunch", "dinner"];
 
-// 定版固定（2026-12-27 用户定）：以下四区 155 种为食材库最终版（原 99 种
-// + 小红书第一批 9 篇补入 39 种 + 第二批 9 篇补入 17 种），不再自动增删迁移；只在全新安装首次种子、
-// 用户手动恢复默认时整表写入，存量库由 applyXhsFoodsV1/V2 一次性补齐缺的。
-// 155 种默认食材：营养按 ~/workspace/goals/goal-13/files/nutrition-research.md
+// 定版固定（2026-12-27 用户定）：以下四区 165 种为食材库最终版（原 99 种
+// + 小红书第一批 9 篇补入 39 种 + 第二批 9 篇补入 17 种 + 第三批 20 篇补入 10 种），不再自动增删迁移；只在全新安装首次种子、
+// 用户手动恢复默认时整表写入，存量库由 applyXhsFoodsV1/V2/V3 一次性补齐缺的。
+// 165 种默认食材：营养按 ~/workspace/goals/goal-13/files/nutrition-research.md
 // 的每100g数值（《中国食物成分表》第6版代表值与USDA交叉核对）折算到常用份量，
 // 为估算。只分四区、区内按截图细分：主食23（米饭/薯芋/玉米/面条/面点/杂豆/魔芋）/
-// 蛋白质52（禽畜肉/鱼类/虾贝/蛋奶/豆制品/水煮豆）/ 蔬菜70（叶菜/瓜类/茄果/花叶菜/
-// 根茎/鲜菌/豆菜/水果）/ 坚果10（含橄榄油、枸杞）。鹰嘴豆/红豆/绿豆按主食杂豆，毛豆/黑豆/扁豆按蛋白质水煮豆。
+// 蛋白质55（禽畜肉/鱼类/虾贝/蛋奶/豆制品/水煮豆）/ 蔬菜76（叶菜/瓜类/茄果/花叶菜/
+// 根茎/鲜菌/豆菜/水果）/ 坚果11（含橄榄油、枸杞、白芝麻）。鹰嘴豆/红豆/绿豆按主食杂豆，毛豆/黑豆/扁豆按蛋白质水煮豆。
 // 2026-12-27 小红书 9 篇补入 39 种，营养同口径估算：粉丝/紫菜/银耳/虾米/
 // 枸杞干重，莲藕/百合鲜重，肉类生重。
 // 南瓜/包菜/圣女果/千张为抖音小红书高频食材整合（social-nutrition.md），
@@ -305,6 +308,9 @@ const DEFAULT_FOODS: Record<string, DefaultFood[]> = {
     ["青花鱼", "🐟", 130, 217, 24.7, 0.0, 13.4, LD, ["海鲜"], 0.0],
     ["巴沙鱼", "🐟", 150, 135, 22.5, 0.0, 3.0, LD, ["海鲜"], 0.0],
     ["鹌鹑蛋", "🥚", 100, 160, 12.8, 2.1, 11.1, BLD, ["鸡蛋"], 0.0],
+    ["火腿肠", "🌭", 60, 127, 8.4, 6.0, 6.0, LD, ["猪肉"], 0.0],
+    ["香肠", "🌭", 50, 149, 7.0, 2.0, 13.0, LD, ["猪肉"], 0.0],
+    ["虾皮", "🦐", 10, 15, 3.1, 0.5, 0.2, LD, ["海鲜"], 0.0],
   ],
   "蔬菜": [
     ["西兰花", "🥦", 150, 54, 6.1, 6.4, 0.9, LD, [], 3.9],
@@ -377,6 +383,12 @@ const DEFAULT_FOODS: Record<string, DefaultFood[]> = {
     ["上海青", "🥬", 200, 36, 3.4, 5.0, 0.6, LD, [], 2.4],
     ["海鲜菇", "🍄", 150, 45, 4.0, 7.5, 0.6, LD, [], 3.0],
     ["黄豆芽", "🌱", 200, 94, 8.6, 12.0, 4.2, LD, [], 3.0],
+    ["韭菜花", "🌿", 150, 57, 4.7, 10.4, 0.6, LD, [], 3.5],
+    ["蒜苗", "🌿", 100, 37, 2.2, 6.7, 0.4, LD, [], 1.9],
+    ["泡椒", "🌶️", 30, 8, 0.3, 1.5, 0.1, LD, [], 0.5],
+    ["香菜", "🌿", 50, 16, 1.1, 1.8, 0.3, LD, [], 0.6],
+    ["玉米笋", "🌽", 150, 39, 3.9, 5.9, 0.3, LD, [], 3.0],
+    ["菠萝", "🍍", 150, 75, 0.8, 19.5, 0.2, BL, [], 2.1],
   ],
   "坚果": [
     ["核桃", "🌰", 20, 131, 3.0, 2.8, 13.0, BS, ["坚果"], 1.4],
@@ -389,6 +401,7 @@ const DEFAULT_FOODS: Record<string, DefaultFood[]> = {
     ["亚麻籽", "✨", 15, 80, 2.7, 4.4, 6.3, BS, ["坚果"], 4.0],
     ["橄榄油", "🫒", 10, 88, 0.0, 0.0, 10.0, LD, [], 0.0],
     ["枸杞（干）", "🔴", 15, 39, 2.1, 9.6, 0.2, LDS, [], 1.9],
+    ["白芝麻", "✨", 10, 57, 1.7, 2.3, 5.0, BS, ["坚果"], 1.2],
   ],
 };
 
@@ -411,6 +424,14 @@ const XHS2_FOOD_NAMES = new Set([
   "油豆腐", "青花鱼", "巴沙鱼", "鹌鹑蛋",
   "秋葵", "韭菜", "豌豆尖", "裙带菜（鲜）", "西兰苔", "白玉菇",
   "鹿茸菇", "糯米笋", "紫甘蓝", "上海青", "海鲜菇", "黄豆芽",
+]);
+
+/** 2026-12-27 小红书第三批 20 篇补入的 10 种食材名：
+ * 存量库一次性补齐缺的（applyXhsFoodsV3），之后用户删了不再塞回。 */
+const XHS3_FOOD_NAMES = new Set([
+  "火腿肠", "香肠", "虾皮",
+  "韭菜花", "蒜苗", "泡椒", "香菜", "玉米笋", "菠萝",
+  "白芝麻",
 ]);
 
 // ---------- storage helpers ----------
@@ -685,6 +706,38 @@ async function applyXhsFoodsV2(ctx: Ctx): Promise<void> {
   await kvSet(ctx, "xhs_foods_v2", "1");
 }
 
+/** 一次性补齐小红书第三批 20 篇缺的 10 种食材：同 V1/V2 规则，
+ * 只插入没有同名的，置标记后删了不再塞回。 */
+async function applyXhsFoodsV3(ctx: Ctx): Promise<void> {
+  if (await kvGet(ctx, "xhs_foods_v3")) return;
+  const existing = await loadFoods(ctx);
+  const existingNames = new Set(existing.map((f) => f.name));
+  const values = Object.entries(DEFAULT_FOODS).flatMap(([category, list]) =>
+    list
+      .filter(([name]) => XHS3_FOOD_NAMES.has(name) && !existingNames.has(name))
+      .map(([name, emoji, grams, kcal, protein, carbs, fat, meals, tags, fiber]) => ({
+        name,
+        category,
+        emoji,
+        grams,
+        kcal,
+        protein,
+        carbs,
+        fat,
+        fiber,
+        meals: JSON.stringify(meals),
+        tags: JSON.stringify(tags),
+        enabled: 1,
+        isDefault: 1,
+      })),
+  );
+  if (values.length > 0) {
+    const db = ctx.db<typeof schema>();
+    await db.insert(schema.foods).values(values);
+  }
+  await kvSet(ctx, "xhs_foods_v3", "1");
+}
+
 async function loadSettings(ctx: Ctx): Promise<Settings> {
   const raw = await kvGet(ctx, "settings");
   if (!raw) return { ...DEFAULT_SETTINGS };
@@ -893,8 +946,10 @@ function pickFood(
 }
 
 /** Per-meal protein floor: 75% of the meal's protein target
- * (30% of meal calories from protein, mirroring the client target). */
-function proteinFloor(targetKcal: number): number {
+ * (30% of meal calories from protein, mirroring the client target).
+ * 早餐按减脂公式蛋白 15–25g，下限 18g，不按热量预算硬抬。 */
+function proteinFloor(targetKcal: number, mealType?: MealType): number {
+  if (mealType === "breakfast") return 18;
   return (targetKcal * 0.3) / 4 * 0.75;
 }
 
@@ -976,9 +1031,11 @@ function gramRange(
     lo = Math.min(lo, 50);
   }
   if (recipe) {
-    // 套餐原克数是配比基准：下限不高于原克数（80g 胡萝卜不被抬到 112g）。
+    // 套餐原克数是配比基准：下限不高于原克数（80g 胡萝卜不被抬到 112g）；
+    // 上限蔬菜最多放大 1.3 倍、其余 1.5 倍，热量宁可略低于目标，
+    // 也不把一盘菜的蔬菜撑到 250g 一样。
     lo = Math.min(lo, Math.max(baseGrams * 0.6, lo * 0.5));
-    hi = Math.min(hi, Math.max(baseGrams, baseGrams * 1.8));
+    hi = Math.min(hi, Math.max(baseGrams, baseGrams * (category === "蔬菜" ? 1.3 : 1.5)));
     if (lo > hi) [lo, hi] = [baseGrams * 0.8, baseGrams * 1.25];
   } else {
     // A much smaller user-defined serving stays reachable, never exceeded;
@@ -1057,7 +1114,7 @@ function scaleGrams(
     }
   }
   if (mealType !== "snack") {
-    const floor = proteinFloor(targetKcal);
+    const floor = proteinFloor(targetKcal, mealType);
     const totalProtein = () => grams.reduce((sum, g, i) => sum + g * (proteinPerGram[i] ?? 0), 0);
     for (let iter = 0; iter < 60 && totalProtein() < floor; iter++) {
       const pi = list.findIndex(
@@ -1136,6 +1193,129 @@ interface DrawResult {
   missing: string | null;
 }
 
+/**
+ * 搭配模式打分（2026-12-27 用户核实：科学搭配/余量优先必须真联动
+ * 一周生成）。此前套餐抽取只按热量贴合 + 余量复用 -0.03/样打分，
+ * 科学轮换（纤维/深色蔬菜/鱼虾/红肉/蛋白来源/食材多样性）只在
+ * 食材拼凑兜底里，套餐库全拼后根本走不到；余量复用权重又被热量
+ * 偏差与随机抖动淹没，且同日不重复惩罚把「下一顿先用掉」挡住，
+ * 候选还先随机抽 80 套、能复用的套餐可能压根没被评估。
+ * 现在两种模式共用同一套打分：热量/蛋白/纤维底线都守；
+ * 科学搭配按营养轮换（新蛋白来源、鱼虾补够、深色蔬菜、新食材
+ * 加分，已用食材扣分）；余量优先按已买食材复用加分（易坏的
+ * 蔬果肉蛋奶更多，上一顿/昨天用过的权重最高，下一顿/第二天
+ * 优先排），新开一种食材扣分。usage 是本周已用次数，
+ * recentWeights 是最近几顿的衰减权重（上一顿 1，往前逐顿减半）。
+ */
+interface UsageStats {
+  fishCount: number;
+  redCount: number;
+  classes: Set<string>;
+  vegCount: number;
+  darkVegCount: number;
+}
+
+function usageStatsOf(foods: Food[], usage: Map<number, number>): UsageStats {
+  const stats: UsageStats = { fishCount: 0, redCount: 0, classes: new Set(), vegCount: 0, darkVegCount: 0 };
+  for (const [id, count] of usage) {
+    const food = foods.find((f) => f.id === id);
+    if (!food) continue;
+    if (isFishOrShrimp(food.name, food.tags)) stats.fishCount += count;
+    if (isRedMeat(food.name, food.tags)) stats.redCount += count;
+    const cls = proteinClass(food.name, food.tags);
+    if (cls) stats.classes.add(cls);
+    if (food.category === "蔬菜" && !isFruit(food.name)) {
+      stats.vegCount += count;
+      if (isDarkVeg(food.name)) stats.darkVegCount += count;
+    }
+  }
+  return stats;
+}
+
+function comboScore(
+  items: { foodId: number; name: string; category: string }[],
+  totals: { kcal: number; protein: number; carbs: number; fat: number; fiber: number },
+  foods: Food[],
+  settings: Settings,
+  mealType: MealType,
+  usage: Map<number, number>,
+  stats: UsageStats,
+  recentWeights: Map<number, number>,
+  dayUsed: Set<number> | undefined,
+): number {
+  const target = mealBudget(settings, mealType);
+  const science = settings.pairingMode === "science";
+  // 热量贴合封顶计分：211 正常份量凑不满高热量预算时，不让热量
+  // 偏差把轮换/复用信号全部淹没（克数不放大凑热量）。
+  let score = Math.min(Math.abs(totals.kcal - target) / target, 0.5) * 0.55;
+  if (mealType !== "snack") {
+    const floor = proteinFloor(target, mealType);
+    if (totals.protein < floor) score += ((floor - totals.protein) / floor) * 1.2;
+    const fiberTarget = mealType === "breakfast" ? 6 : 8;
+    if (totals.fiber < fiberTarget) {
+      score += ((fiberTarget - totals.fiber) / fiberTarget) * (science ? 0.5 : 0.35);
+    }
+    const fatRatio = totals.kcal > 0 ? (totals.fat * 9) / totals.kcal : 0;
+    if (fatRatio > 0.35) score += (fatRatio - 0.35) * 1.5;
+    if (items.some((i) => i.name === "白米饭")) score += 0.025;
+  }
+  if (settings.preference === "highProtein" && totals.kcal > 0) {
+    score += Math.max(0, 0.35 - (totals.protein * 4) / totals.kcal) * 1.2;
+  }
+  if (settings.preference === "lowCarb" && totals.kcal > 0) {
+    score += Math.max(0, (totals.carbs * 4) / totals.kcal - 0.3) * 1.2;
+  }
+  // 营养轮换：深色蔬菜、鱼虾每周 2 次、红肉控频、蛋白来源凑够 5 类。
+  // 科学搭配权重全开；余量优先保留底线权重，不冲掉复用优先。
+  const vegItems = items.filter((i) => i.category === "蔬菜" && !isFruit(i.name));
+  if (mealType === "lunch" || mealType === "dinner") {
+    if (vegItems.length === 0) score += 0.04;
+    else if (!vegItems.some((i) => isDarkVeg(i.name))) score += science ? 0.06 : 0.03;
+    else if (stats.vegCount === 0 || stats.darkVegCount / Math.max(1, stats.vegCount) < 0.5) {
+      score -= science ? 0.05 : 0.02;
+    }
+  }
+  const tagsOf = (name: string) => foods.find((f) => f.name === name)?.tags ?? [];
+  if (stats.fishCount < 2 && items.some((i) => isFishOrShrimp(i.name, tagsOf(i.name)))) {
+    score -= science ? 0.09 : 0.04;
+  }
+  if (stats.redCount >= 4 && items.some((i) => isRedMeat(i.name, tagsOf(i.name)))) {
+    score += science ? 0.1 : 0.05;
+  }
+  const newClasses = new Set<string>();
+  for (const item of items) {
+    const cls = proteinClass(item.name, tagsOf(item.name));
+    if (cls && !stats.classes.has(cls)) newClasses.add(cls);
+  }
+  if (newClasses.size > 0) {
+    score -= science
+      ? Math.min(newClasses.size, 2) * (stats.classes.size < 5 ? 0.06 : 0.02)
+      : Math.min(newClasses.size, 1) * 0.02;
+  }
+  for (const item of items) {
+    const used = usage.get(item.foodId) ?? 0;
+    const perishable = item.category === "蔬菜" || item.category === "蛋白质";
+    if (science) {
+      // 轮换优先：已用过的扣分（用得越多扣越多），新食材加分凑多样性。
+      if (used > 0) score += 0.055 * used;
+      else if (usage.size > 0) score -= 0.018;
+      if (dayUsed?.has(item.foodId)) score += 0.25;
+    } else {
+      // 余量优先：买多的先用完。已用过加分，易坏类更多；最近几顿
+      // 用过的权重最高（下一顿/第二天优先排）；新开一种扣分，
+      // 买菜种类集中、克数合并。同日复用不扣分——下一顿正是要它。
+      if (used > 0) {
+        score -= perishable ? 0.13 : 0.07;
+        score -= Math.min(used - 1, 1) * 0.03;
+        score -= (recentWeights.get(item.foodId) ?? 0) * (perishable ? 0.14 : 0.07);
+      } else if (usage.size > 0) {
+        score += 0.035;
+      }
+    }
+  }
+  return score;
+}
+
 function drawMeal(
   foods: Food[],
   settings: Settings,
@@ -1147,37 +1327,83 @@ function drawMeal(
   // 抽一顿 is a standalone meal idea: weekly repeat counts only nudge the
   // choice instead of shrinking the pool to whatever is under the cap.
   softUsage = false,
-  // 整天生成时传入当天已用食材：同日不重复，一天 9 种。
-  opts: { dayUsed?: Set<number> } = {},
+  // 整天生成时传入当天已用食材与最近几顿权重：科学搭配同日不
+  // 重复，余量优先靠最近权重把买多的排进下一顿/第二天。
+  opts: {
+    dayUsed?: Set<number>;
+    avoidComboNames?: Set<string>;
+    recentWeights?: Map<number, number>;
+  } = {},
 ): DrawResult {
   const target = mealBudget(settings, mealType);
   const dayUsed = opts.dayUsed;
-  // 整套套餐参与抽取：约三成概率整套出现，其余按每餐 3 样结构混搭；
-  // 套餐避开不爱吃/买不到/忌口（comboEligible），缩放后热量偏离预算
-  // 太多或蛋白够不到下限时不用，改走混搭贴合目标。整套推荐只用
-  // 正好 3 样（加餐 2 样）的套餐，样数不对的用户套餐改走混搭；
-  // 整天生成时还要求与当天已用食材不重叠。
-  if (lockedIds.length === 0 && combos.length > 0 && Math.random() < 0.3) {
-    const pool = combos
-      .filter((c) => c.mealType === mealType && comboEligible(c, foods, settings, softUsage ? new Map() : usage))
-      .filter((c) => {
-        const active = c.items.filter((i) => i.state === "normal");
-        if (mealType === "snack" ? active.length < 1 || active.length > 2 : active.length !== 3) return false;
-        if (!dayUsed) return true;
-        return active.every((i) => i.foodId === null || !dayUsed.has(i.foodId));
-      })
-      .sort((a, b) => {
-        if (settings.pairingMode !== "leftover") return Math.random() - 0.5;
-        const overlap = (c: Combo) =>
-          c.items.filter((i) => i.state === "normal" && i.foodId !== null && (usage.get(i.foodId) ?? 0) > 0).length;
-        return overlap(b) - overlap(a) || Math.random() - 0.5;
-      });
-    for (const chosen of pool) {
-      const meal = comboToMeal(chosen, foods, settings);
-      if (!meal) continue;
-      if (avoidSignature && mealSignature(meal.items) === avoidSignature) continue;
-      const proteinOk = mealType === "snack" || meal.protein >= proteinFloor(target) * 0.9;
-      if (proteinOk && Math.abs(meal.kcal - target) / target <= 0.12) return { meal, missing: null };
+  const recentWeights = opts.recentWeights ?? new Map<number, number>();
+  // 联动套餐库（2026-12-27 用户定）：一周/今日/抽一顿全部从全拼
+  // 套餐里抽整套，不再食材拼凑。套餐本身已是固定公式（碳水+肉蛋白
+  // 成品菜+另配蔬菜，午晚顿顿有肉、早餐瓜果、加餐选 1 种），
+  // comboEligible 再守完整性/可用/不爱吃/买不到/忌口。锁定食材时
+  // 只抽含全部锁定食材的套餐。候选先按搭配模式预排（科学轮换/
+  // 余量复用，见 comboScore），保证最该选的套餐一定被评估，再
+  // 混入少量随机候选轮换；抽一顿也按本周已用食材打分（只不
+  // 硬卡重复上限）。重复上限把候选抽干时放宽上限再抽。实在没有
+  // 可用套餐（全被停用等）才落回下方食材混搭兜底。
+  if (combos.length > 0) {
+    const lockedNames = new Set(
+      lockedIds
+        .map((id) => foods.find((f) => f.id === id)?.name)
+        .filter((n): n is string => Boolean(n)),
+    );
+    const stats = usageStatsOf(foods, usage);
+    const tiers: Map<number, number>[] = softUsage ? [new Map()] : [usage, new Map()];
+    for (const tierUsage of tiers) {
+      const pool = combos.filter(
+        (c) =>
+          c.mealType === mealType &&
+          comboEligible(c, foods, settings, tierUsage) &&
+          [...lockedNames].every((n) =>
+            c.items.some((i) => i.state === "normal" && i.name === n),
+          ),
+      );
+      if (pool.length === 0) continue;
+      const preScored = pool
+        .map((c) => {
+          const active = c.items.filter((i) => i.state === "normal");
+          const items = active.flatMap((i) => {
+            const food = resolveComboFood(i, foods);
+            return food ? [{ foodId: food.id, name: food.name, category: food.category }] : [];
+          });
+          const totals = {
+            kcal: active.reduce((a, i) => a + i.kcal, 0),
+            protein: active.reduce((a, i) => a + i.protein, 0),
+            carbs: active.reduce((a, i) => a + i.carbs, 0),
+            fat: active.reduce((a, i) => a + i.fat, 0),
+            fiber: active.reduce((a, i) => a + i.fiber, 0),
+          };
+          let pre =
+            comboScore(items, totals, foods, settings, mealType, usage, stats, recentWeights, dayUsed) +
+            Math.random() * 0.05;
+          if (opts.avoidComboNames?.has(c.name)) pre += 5;
+          return { combo: c, pre };
+        })
+        .sort((a, b) => a.pre - b.pre);
+      const candidates = [
+        ...preScored.slice(0, 70).map((p) => p.combo),
+        ...preScored.slice(70).sort(() => Math.random() - 0.5).slice(0, 10).map((p) => p.combo),
+      ];
+      let bestCombo: { meal: Meal; score: number } | null = null;
+      for (const chosen of candidates) {
+        const meal = comboToMeal(chosen, foods, settings);
+        if (!meal) continue;
+        if (avoidSignature && mealSignature(meal.items) === avoidSignature) continue;
+        let score = comboScore(
+          meal.items, meal, foods, settings, mealType, usage, stats, recentWeights, dayUsed,
+        );
+        // 一周内同一套餐不重复出现（候选几百套，足够轮换）。
+        if (opts.avoidComboNames?.has(chosen.name)) score += 5;
+        score += Math.random() * (settings.pairingMode === "science" ? 0.07 : 0.045);
+        if (!bestCombo || score < bestCombo.score) bestCombo = { meal, score };
+      }
+      if (bestCombo) return { meal: bestCombo.meal, missing: null };
     }
   }
   const slots = slotsFor(mealType);
@@ -1254,9 +1480,11 @@ function drawMeal(
       if (combo.some((f) => isDairyDrink(f.name))) guard((f) => !isDairyDrink(f.name));
       if (combo.some((f) => f.category === "坚果")) guard((f) => f.category !== "坚果");
       if (combo.filter((f) => isFruit(f.name)).length >= 2) guard((f) => !isFruit(f.name));
-      // 同日不重复：当天其他餐已用的食材先排除（无替代时才放行，
-      // 无替代时才放行）。
-      if (dayUsed && dayUsed.size > 0) guard((f) => !dayUsed.has(f.id));
+      // 科学搭配同日不重复：当天其他餐已用的食材先排除（无替代
+      // 时才放行）。余量优先不排除——下一顿正是要先用掉买多的。
+      if (settings.pairingMode === "science" && dayUsed && dayUsed.size > 0) {
+        guard((f) => !dayUsed.has(f.id));
+      }
       // Respect the weekly repeat cap when alternatives exist; when every
       // option is already at the cap, take the least-used ones.
       const underCap = softUsage ? [] : pool.filter((f) => (usage.get(f.id) ?? 0) < repeatCap(settings));
@@ -1281,7 +1509,7 @@ function drawMeal(
     // Protein must reach the meal floor; falling short is heavily penalized
     // so weak-protein plates (tofu alone, egg alone) lose to real ones.
     if (mealType !== "snack") {
-      const floor = proteinFloor(target);
+      const floor = proteinFloor(target, mealType);
       if (t.protein < floor) score += ((floor - t.protein) / floor) * 2;
     }
     const vegItems = combo.filter((f) => f.category === "蔬菜" && !isFruit(f.name));
@@ -1351,7 +1579,7 @@ function drawMeal(
     ) {
       score += 0.03;
     }
-    if (dayUsed) {
+    if (settings.pairingMode === "science" && dayUsed) {
       for (const f of combo) if (dayUsed.has(f.id)) score += 0.6;
     }
     if (avoidSignature && mealSignature(items) === avoidSignature) score += 10;
@@ -1359,7 +1587,7 @@ function drawMeal(
     // always landing on the single lowest-deviation combination.
     score += Math.random() * 0.09;
     if (!best || score < best.score) best = { items, score };
-    if (score < 0.03 && (mealType === "snack" || t.protein >= proteinFloor(target))) break;
+    if (score < 0.03 && (mealType === "snack" || t.protein >= proteinFloor(target, mealType))) break;
   }
   if (!best) {
     return { meal: null, missing: "这次没凑出一顿完整的搭配，试试放宽忌口或往食物库里多加几种食物。" };
@@ -1440,8 +1668,9 @@ function weekNutritionCheck(
     const dayTarget = day.meals.reduce((a, m) => a + (m.mealType === "snack" ? 2 : 3), 0);
     if (dayVariety < dayTarget) {
       lowVarietyDays++;
-      // 同日不重复是硬指标：权重压过热量偏差，候选周优先选每天达标的。
-      penalty += (dayTarget - dayVariety) * 60;
+      // 科学搭配同日不重复是硬指标，权重压过热量偏差；余量优先
+      // 同日复用正是把买多的排进下一顿，只轻罚、不当问题报。
+      penalty += (dayTarget - dayVariety) * (settings.pairingMode === "leftover" ? 8 : 60);
     }
     if (day.kcal > 0) {
       const proteinRatio = (day.protein * 4) / day.kcal;
@@ -1458,11 +1687,16 @@ function weekNutritionCheck(
   }
   const avgFiber = days.length > 0 ? fiberTotal / days.length : 0;
   if (avgFiber < 25) issues.push(`日均纤维约 ${Math.round(avgFiber)}g，未到 25g`);
-  if (variety < 25) {
-    penalty += (25 - variety) * 8;
-    issues.push(`一周食材 ${variety} 种，未到 25 种`);
+  // 科学搭配一周 ≥25 种；余量优先买菜种类集中是目标，只守 18 种
+  // 多样性底线，不按 25 种罚它。
+  const varietyFloor = settings.pairingMode === "leftover" ? 18 : 25;
+  if (variety < varietyFloor) {
+    penalty += (varietyFloor - variety) * (settings.pairingMode === "leftover" ? 3 : 8);
+    issues.push(`一周食材 ${variety} 种，未到 ${varietyFloor} 种`);
   }
-  if (lowVarietyDays > 0) issues.push(`${lowVarietyDays} 天有食材同日重复`);
+  if (lowVarietyDays > 0 && settings.pairingMode === "science") {
+    issues.push(`${lowVarietyDays} 天有食材同日重复`);
+  }
   if (classes.size < 5) {
     penalty += (5 - classes.size) * 25;
     issues.push(`蛋白来源 ${classes.size} 类，未到 5 类`);
@@ -1491,6 +1725,10 @@ function generateWeek(
   // any remaining breach is reported instead of silently shipped.
   for (let attempt = 0; attempt < 12; attempt++) {
     const usage = new Map<number, number>();
+    // 最近几顿权重：上一顿 1，往前逐顿衰减。余量优先靠它把买多
+    // 的食材排进下一顿/第二天，而不是一周内平均复用。
+    const recentWeights = new Map<number, number>();
+    const usedComboNames = new Set<string>();
     const days: Day[] = [];
     const lastSignature = new Map<MealType, string>();
     let failed = false;
@@ -1498,17 +1736,24 @@ function generateWeek(
       const meals: Meal[] = [];
       const dayUsed = new Set<number>();
       for (const mealType of mealTypesFor(settings)) {
-        const result = drawMeal(foods, settings, mealType, usage, [], combos, lastSignature.get(mealType) ?? "", false, { dayUsed });
+        const result = drawMeal(foods, settings, mealType, usage, [], combos, lastSignature.get(mealType) ?? "", false, { dayUsed, avoidComboNames: usedComboNames, recentWeights });
         if (!result.meal) {
           lastMissing = result.missing;
           failed = true;
           break;
         }
         meals.push(result.meal);
+        if (result.meal.comboName) usedComboNames.add(result.meal.comboName);
         lastSignature.set(mealType, mealSignature(result.meal.items));
+        for (const [id, w] of recentWeights) {
+          const decayed = w * 0.55;
+          if (decayed < 0.05) recentWeights.delete(id);
+          else recentWeights.set(id, decayed);
+        }
         for (const item of result.meal.items) {
           usage.set(item.foodId, (usage.get(item.foodId) ?? 0) + 1);
           dayUsed.add(item.foodId);
+          recentWeights.set(item.foodId, 1);
         }
       }
       if (!failed) {
@@ -1532,7 +1777,7 @@ function generateWeek(
     let shortfall = 0;
     for (const day of days) {
       for (const meal of day.meals) {
-        shortfall += Math.max(0, proteinFloor(mealBudget(settings, meal.mealType)) - meal.protein);
+        shortfall += Math.max(0, proteinFloor(mealBudget(settings, meal.mealType), meal.mealType) - meal.protein);
       }
     }
     const check = weekNutritionCheck(days, foods, settings);
@@ -1542,11 +1787,13 @@ function generateWeek(
       maxCount,
       overFoods,
       deviation,
-      // 余量优先时，候选周买菜种类越少越好（克数合并、少浪费）；
-      // 科学搭配不计此项，完全按营养校验与热量贴合排序。
+      // 余量优先候选周买菜种类越少越好（克数合并、少浪费），
+      // 权重足够压过热量偏差的小差别；科学搭配反过来奖励多样性。
       quality:
         deviation + shortfall * 3 + check.penalty +
-        (settings.pairingMode === "leftover" ? check.variety * 0.8 : 0),
+        (settings.pairingMode === "leftover"
+          ? check.variety * 2.5
+          : -Math.min(check.variety, 42) * 0.6),
       issues: check.issues,
     };
     if (
@@ -1885,7 +2132,7 @@ const LEGACY_RECIPES_V1: RecipeDef[] = [
 const RECIPES: RecipeDef[] = [
   // 午餐 15
   ["l01", "番茄炒蛋", "lunch", 10, "stir", ["组合炒菜", "一锅出"], "盐 · 少许糖提鲜", "少油炒蛋盛出，番茄炒沙回锅", [["番茄", 250], ["鸡蛋", 100]], ["糙米饭", 150]],
-  ["l02", "虾仁豆腐焖蛋", "lunch", 15, "braise", ["焖菜", "一锅出"], "小葱 · 生抽 · 白胡椒", "豆腐虾仁下锅焖5分钟，淋蛋液", [["虾仁", 120], ["嫩豆腐", 200], ["鸡蛋", 50]], null],
+  ["l02", "虾仁豆腐焖蛋", "dinner", 15, "braise", ["焖菜", "一锅出"], "小葱 · 生抽 · 白胡椒", "豆腐虾仁下锅焖5分钟，淋蛋液", [["虾仁", 120], ["嫩豆腐", 200], ["鸡蛋", 50]], null],
   ["l03", "彩椒炒牛肉", "lunch", 20, "stir", ["组合炒菜"], "生抽 · 黑胡椒 · 蒜末", "牛肉腌10分钟，快炒彩椒", [["瘦牛肉", 130], ["彩椒", 200]], ["藜麦饭", 150]],
   ["l04", "西兰花炒鸡胸", "lunch", 18, "stir", ["组合炒菜"], "盐 · 黑胡椒 · 蒜末", "鸡胸滑炒，西兰花焯水合炒", [["鸡胸肉", 150], ["西兰花", 250]], ["糙米饭", 150]],
   ["l05", "清蒸鲈鱼", "lunch", 20, "steam", ["蒸菜", "一锅出"], "蒸鱼豉油 · 姜丝 · 小葱", "鱼蒸8分钟淋蒸鱼豉油，配油菜土豆", [["鲈鱼", 200], ["油菜", 200]], ["土豆", 200]],
@@ -2100,7 +2347,7 @@ const RECIPES: RecipeDef[] = [
   ["y009", "韭菜炒虾仁", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["韭菜", 200], ["虾仁", 140]], ["糙米饭", 150]],
   ["y010", "秋葵炒鸡胸", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["秋葵", 180], ["鸡胸肉", 150]], ["糙米饭", 150]],
   ["y011", "紫甘蓝鸡丝拌饭", "lunch", 15, "boil", ["拌"], "少油少盐", "", [["紫甘蓝", 180], ["鸡胸肉", 140], ["胡萝卜", 80]], ["藜麦饭", 150]],
-  ["y012", "巴沙鱼番茄焖菜", "lunch", 15, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["巴沙鱼", 180], ["番茄", 200], ["金针菇", 120]], ["糙米饭", 130]],
+  ["y012", "巴沙鱼番茄焖菜", "dinner", 15, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["巴沙鱼", 180], ["番茄", 200], ["金针菇", 120]], ["糙米饭", 130]],
   ["y013", "糯米笋炒牛肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["糯米笋", 200], ["瘦牛肉", 130], ["青椒", 100]], ["糙米饭", 150]],
   ["y014", "凉拌秋葵", "dinner", 15, "boil", ["拌"], "少油少盐", "", [["秋葵", 220], ["圣女果", 100]], ["玉米", 150]],
   ["y015", "韭菜炒鸡蛋", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["韭菜", 220], ["鸡蛋", 100]], ["糙米饭", 150]],
@@ -2117,7 +2364,7 @@ const RECIPES: RecipeDef[] = [
   ["y026", "秋葵蒸蛋", "lunch", 15, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["秋葵", 150], ["鸡蛋", 100], ["虾仁", 80]], ["糙米饭", 140]],
   ["y027", "韭菜炒豆干", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["韭菜", 200], ["豆干", 100]], ["糙米饭", 150]],
   ["y028", "黄豆芽炒瘦肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["黄豆芽", 250], ["瘦猪肉", 120], ["韭菜", 60]], ["糙米饭", 150]],
-  ["y029", "油豆腐焖白菜", "lunch", 15, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["油豆腐", 70], ["白菜", 300], ["胡萝卜", 80]], ["糙米饭", 140]],
+  ["y029", "油豆腐焖白菜", "dinner", 15, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["油豆腐", 70], ["白菜", 300], ["胡萝卜", 80]], ["糙米饭", 140]],
   ["y030", "西兰苔炒虾仁", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["西兰苔", 220], ["虾仁", 140]], ["藜麦饭", 150]],
   ["y031", "鹿茸菇鸡汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["鹿茸菇", 120], ["鸡腿肉（去皮）", 130], ["枸杞（干）", 8]], null],
   ["y032", "裙带菜虾滑汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["裙带菜（鲜）", 120], ["虾滑", 120], ["嫩豆腐", 120]], null],
@@ -2127,36 +2374,36 @@ const RECIPES: RecipeDef[] = [
   ["y036", "海鲜菇冬瓜汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["海鲜菇", 160], ["冬瓜", 280], ["虾仁", 90]], null],
   ["y037", "豌豆尖鸡蛋汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["豌豆尖", 180], ["鸡蛋", 50], ["嫩豆腐", 120]], null],
   ["y038", "紫甘蓝番茄汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["紫甘蓝", 180], ["番茄", 200], ["老豆腐", 120]], null],
-  ["y039", "水油焖西兰花鸡胸", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["西兰花", 250], ["鸡胸肉", 150]], ["糙米饭", 140]],
+  ["y039", "水油焖西兰花鸡胸", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["西兰花", 250], ["鸡胸肉", 150]], ["糙米饭", 140]],
   ["y040", "水油焖包菜鸡蛋", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["包菜", 300], ["鸡蛋", 100]], ["红薯", 180]],
-  ["y041", "水油焖秋葵虾仁", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["秋葵", 180], ["虾仁", 140]], ["糙米饭", 140]],
-  ["y042", "水油焖西兰苔牛肉", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["西兰苔", 220], ["瘦牛肉", 130]], ["藜麦饭", 150]],
+  ["y041", "水油焖秋葵虾仁", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["秋葵", 180], ["虾仁", 140]], ["糙米饭", 140]],
+  ["y042", "水油焖西兰苔牛肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["西兰苔", 220], ["瘦牛肉", 130]], ["藜麦饭", 150]],
   ["y043", "水油焖娃娃菜鸡腿", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["娃娃菜", 300], ["鸡腿肉（去皮）", 140]], ["玉米", 150]],
   ["y044", "水油焖上海青豆腐", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["上海青", 280], ["老豆腐", 150]], ["红薯", 180]],
-  ["y045", "水油焖白玉菇鸡胸", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["白玉菇", 200], ["鸡胸肉", 150], ["胡萝卜", 80]], ["糙米饭", 140]],
-  ["y046", "水油焖海鲜菇牛肉", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["海鲜菇", 200], ["瘦牛肉", 130], ["青椒", 100]], ["糙米饭", 150]],
+  ["y045", "水油焖白玉菇鸡胸", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["白玉菇", 200], ["鸡胸肉", 150], ["胡萝卜", 80]], ["糙米饭", 140]],
+  ["y046", "水油焖海鲜菇牛肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["海鲜菇", 200], ["瘦牛肉", 130], ["青椒", 100]], ["糙米饭", 150]],
   ["y047", "水油焖鹿茸菇鸡腿", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["鹿茸菇", 150], ["鸡腿肉（去皮）", 140]], ["玉米", 150]],
-  ["y048", "水油焖糯米笋瘦肉", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["糯米笋", 220], ["瘦猪肉", 120]], ["糙米饭", 150]],
-  ["y049", "水油焖紫甘蓝鸡胸", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["紫甘蓝", 220], ["鸡胸肉", 150]], ["藜麦饭", 150]],
+  ["y048", "水油焖糯米笋瘦肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["糯米笋", 220], ["瘦猪肉", 120]], ["糙米饭", 150]],
+  ["y049", "水油焖紫甘蓝鸡胸", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["紫甘蓝", 220], ["鸡胸肉", 150]], ["藜麦饭", 150]],
   ["y050", "水油焖韭菜鸡蛋", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["韭菜", 220], ["鸡蛋", 100], ["豆芽", 150]], ["玉米", 150]],
   ["y051", "水油焖豌豆尖虾仁", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["豌豆尖", 200], ["虾仁", 130]], ["红薯", 180]],
   ["y052", "水油焖裙带菜豆腐", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["裙带菜（鲜）", 150], ["嫩豆腐", 200], ["胡萝卜", 60]], null],
-  ["y053", "水油焖魔芋结牛肉", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["魔芋结", 200], ["瘦牛肉", 120], ["芹菜", 150]], ["糙米饭", 120]],
+  ["y053", "水油焖魔芋结牛肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["魔芋结", 200], ["瘦牛肉", 120], ["芹菜", 150]], ["糙米饭", 120]],
   ["y054", "水油焖油豆腐白菜", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["油豆腐", 70], ["白菜", 300]], ["玉米", 150]],
-  ["y055", "水油焖黄豆芽瘦肉", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["黄豆芽", 250], ["瘦猪肉", 120], ["韭菜", 60]], ["糙米饭", 150]],
-  ["y056", "水油焖青花鱼西兰花", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["青花鱼", 130], ["西兰花", 220]], ["藜麦饭", 140]],
+  ["y055", "水油焖黄豆芽瘦肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["黄豆芽", 250], ["瘦猪肉", 120], ["韭菜", 60]], ["糙米饭", 150]],
+  ["y056", "水油焖青花鱼西兰花", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["青花鱼", 130], ["西兰花", 220]], ["藜麦饭", 140]],
   ["y057", "水油焖巴沙鱼番茄", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["巴沙鱼", 180], ["番茄", 220], ["金针菇", 100]], null],
   ["y058", "水油焖冬瓜虾滑", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["冬瓜", 300], ["虾滑", 120]], ["玉米", 150]],
   ["y059", "水油焖丝瓜鸡蛋", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["丝瓜", 280], ["鸡蛋", 100], ["白玉菇", 100]], ["红薯", 180]],
-  ["y060", "水油焖茄子豆干", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["茄子", 280], ["豆干", 100], ["青椒", 100]], ["糙米饭", 150]],
-  ["y061", "水油焖四季豆鸡胸", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["四季豆", 250], ["鸡胸肉", 140]], ["糙米饭", 150]],
-  ["y062", "水油焖荷兰豆虾仁", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["荷兰豆", 200], ["虾仁", 140], ["胡萝卜", 60]], ["藜麦饭", 150]],
+  ["y060", "水油焖茄子豆干", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["茄子", 280], ["豆干", 100], ["青椒", 100]], ["糙米饭", 150]],
+  ["y061", "水油焖四季豆鸡胸", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["四季豆", 250], ["鸡胸肉", 140]], ["糙米饭", 150]],
+  ["y062", "水油焖荷兰豆虾仁", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["荷兰豆", 200], ["虾仁", 140], ["胡萝卜", 60]], ["藜麦饭", 150]],
   ["y063", "水油焖油麦菜牛肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["油麦菜", 280], ["瘦牛肉", 120]], ["玉米", 150]],
   ["y064", "水油焖空心菜瘦肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["空心菜", 280], ["瘦猪肉", 110]], ["红薯", 180]],
-  ["y065", "水油焖芥蓝牛肉", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["芥蓝", 250], ["瘦牛肉", 130]], ["糙米饭", 150]],
-  ["y066", "水油焖菜心鸡胸", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["菜心", 280], ["鸡胸肉", 150]], ["糙米饭", 140]],
+  ["y065", "水油焖芥蓝牛肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["芥蓝", 250], ["瘦牛肉", 130]], ["糙米饭", 150]],
+  ["y066", "水油焖菜心鸡胸", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["菜心", 280], ["鸡胸肉", 150]], ["糙米饭", 140]],
   ["y067", "水油焖豆苗虾仁", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["豆苗", 220], ["虾仁", 130]], ["玉米", 150]],
-  ["y068", "水油焖莴笋瘦肉", "lunch", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["莴笋", 280], ["瘦猪肉", 120], ["胡萝卜", 60]], ["糙米饭", 150]],
+  ["y068", "水油焖莴笋瘦肉", "dinner", 15, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["莴笋", 280], ["瘦猪肉", 120], ["胡萝卜", 60]], ["糙米饭", 150]],
   ["y069", "家常青椒炒蛋", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["青椒", 200], ["鸡蛋", 100]], ["糙米饭", 150]],
   ["y070", "家常上海青炒肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["上海青", 260], ["瘦猪肉", 120]], ["糙米饭", 150]],
   ["y071", "家常秋葵炒蛋", "dinner", 15, "stir", ["组合炒菜"], "少油少盐", "", [["秋葵", 200], ["鸡蛋", 100]], ["玉米", 150]],
@@ -2167,6 +2414,171 @@ const RECIPES: RecipeDef[] = [
   ["y076", "家常西兰苔炒肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["西兰苔", 220], ["瘦猪肉", 120]], ["糙米饭", 150]],
   ["y077", "家常海鲜菇豆腐煲", "dinner", 15, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["海鲜菇", 180], ["老豆腐", 150], ["白菜", 180]], null],
   ["y078", "番茄牛肉饭", "lunch", 15, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["番茄", 250], ["瘦牛肉", 140], ["洋葱", 80]], ["糙米饭", 170]],
+  // 小红书第三批 20 篇（2026-12-27 用户定：发的都要加、归类去重、
+  // 汤类晚餐、实物图、缺食材补库）：302 道与已有 278 道及批内按
+  // 同名/同食材组合（含主食）去重后新增 161 道，食谱合计 439 道
+  // （午餐 233/晚餐 206，汤类 55 道、焖菜 40 道全晚餐）。96 道那篇待登录未加。
+  ["z001", "低脂麻婆豆腐牛肉饭", "lunch", 25, "braise", ["川菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 70], ["嫩豆腐", 180], ["上海青", 100]], ["白米饭", 100]],
+  ["z002", "鱼香鸡丝茄子饭", "lunch", 15, "stir", ["川菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 100], ["茄子", 200], ["木耳（水发）", 50], ["青椒", 50]], ["白米饭", 100]],
+  ["z003", "低脂宫保鸡丁饭", "lunch", 15, "stir", ["川菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 100], ["黄瓜", 100], ["彩椒", 50], ["花生", 5]], ["白米饭", 100]],
+  ["z004", "少油水煮牛肉饭", "lunch", 25, "braise", ["川菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 100], ["生菜", 200], ["黄豆芽", 100]], ["白米饭", 100]],
+  ["z005", "藤椒鸡腿肉菜心饭", "lunch", 15, "stir", ["川菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 120], ["菜心", 200], ["口蘑", 100]], ["白米饭", 100]],
+  ["z006", "酸辣番茄鱼片饭", "lunch", 25, "braise", ["川菜", "一锅出"], "少油少盐", "", [["巴沙鱼", 180], ["番茄", 250], ["泡椒", 20]], ["白米饭", 100]],
+  ["z007", "川香回锅鸡腿肉饭", "lunch", 15, "stir", ["川菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 120], ["包菜", 200], ["青椒", 80], ["蒜苗", 50]], ["白米饭", 100]],
+  ["z008", "干煸四季豆牛肉饭", "lunch", 15, "stir", ["川菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 80], ["四季豆", 200], ["菌菇（香菇鲜）", 100]], ["白米饭", 100]],
+  ["z009", "蒜蓉粉丝蒸虾", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["虾仁", 150], ["西兰花", 200]], ["粉丝（干）", 30]],
+  ["z010", "豆豉蒸排骨", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["猪排骨", 120], ["芦笋", 200]], ["芋头", 180]],
+  ["z011", "粉蒸牛肉", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 120], ["娃娃菜", 200]], ["红薯", 180]],
+  ["z012", "剁椒蒸龙利鱼", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["龙利鱼", 150], ["秋葵", 150], ["泡椒", 20]], ["山药", 180]],
+  ["z013", "香菇蒸鸡胸肉", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 150], ["菌菇（香菇鲜）", 100]], ["糙米饭", 120]],
+  ["z014", "南瓜蒸鸡腿肉", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 150]], ["南瓜", 200]],
+  ["z015", "山药蒸肉饼", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["瘦猪肉", 120]], ["山药", 180]],
+  ["z016", "冬瓜蒸虾仁", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["虾仁", 150], ["冬瓜", 250]], ["糙米饭", 120]],
+  ["z017", "西兰花虾仁蒸蛋", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡蛋", 100], ["虾仁", 80], ["西兰花", 100]], ["糙米饭", 120]],
+  ["z018", "娃娃菜蒸鸡肉卷", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["娃娃菜", 200], ["鸡胸肉", 120], ["胡萝卜", 50]], ["糙米饭", 120]],
+  ["z019", "番茄蒸鳕鱼", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鳕鱼", 150], ["番茄", 200]], ["糙米饭", 120]],
+  ["z020", "香菇豆腐蒸鸡蛋", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡蛋", 100], ["嫩豆腐", 150], ["菌菇（香菇鲜）", 80]], ["糙米饭", 120]],
+  ["z021", "莲藕蒸肉丸", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["瘦猪肉", 120], ["胡萝卜", 50]], ["莲藕", 150]],
+  ["z022", "蒜蓉蒸巴沙鱼", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["巴沙鱼", 150], ["娃娃菜", 200]], ["糙米饭", 120]],
+  ["z023", "秋葵虾滑蒸蛋", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡蛋", 100], ["虾滑", 80], ["秋葵", 80]], ["糙米饭", 120]],
+  ["z024", "白萝卜蒸牛肉", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 120], ["白萝卜", 200]], ["糙米饭", 120]],
+  ["z025", "丝瓜蒸虾仁豆腐", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["虾仁", 100], ["嫩豆腐", 150], ["丝瓜", 200]], ["糙米饭", 120]],
+  ["z026", "白菜豆腐鸡肉丸", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 120], ["老豆腐", 100], ["白菜", 200]], ["糙米饭", 120]],
+  ["z027", "菌菇蒸鲈鱼", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鲈鱼", 150], ["海鲜菇", 120]], ["糙米饭", 120]],
+  ["z028", "西葫芦蒸鸡肉饼", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 120], ["西葫芦", 120], ["鸡蛋", 50]], ["糙米饭", 120]],
+  ["z029", "豆腐蒸瘦肉末", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["嫩豆腐", 200], ["瘦猪肉", 100], ["菌菇（香菇鲜）", 50]], ["糙米饭", 120]],
+  ["z030", "芋头蒸排骨", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["猪排骨", 150]], ["芋头", 180]],
+  ["z031", "生菜牛肉口蘑饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 120], ["生菜", 150], ["口蘑", 100]], ["白米饭", 150]],
+  ["z032", "西葫芦牛肉胡萝卜饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 120], ["西葫芦", 150], ["胡萝卜", 80]], ["白米饭", 150]],
+  ["z033", "牛肉西兰花玉米饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 120], ["西兰花", 150], ["口蘑", 80]], ["玉米", 150]],
+  ["z034", "包菜牛肉鸡蛋饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 120], ["包菜", 180], ["鸡蛋", 100]], ["白米饭", 150]],
+  ["z035", "西兰花虾仁炒口蘑", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["西兰花", 200], ["虾仁", 120], ["口蘑", 100]], ["糙米饭", 150]],
+  ["z036", "洋葱青椒炒牛肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["瘦牛肉", 130], ["洋葱", 100], ["青椒", 120]], ["糙米饭", 150]],
+  ["z037", "西葫芦木耳炒鸡蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["西葫芦", 200], ["木耳（水发）", 80], ["鸡蛋", 100], ["胡萝卜", 60]], ["糙米饭", 150]],
+  ["z038", "荷兰豆山药木耳小炒", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["荷兰豆", 150], ["木耳（水发）", 80], ["胡萝卜", 60]], ["山药", 180]],
+  ["z039", "彩椒芦笋炒鸡胸肉丁", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["彩椒", 120], ["芦笋", 150], ["鸡胸肉", 130]], ["糙米饭", 150]],
+  ["z040", "口蘑炒鸡腿肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["鸡腿肉（去皮）", 150], ["口蘑", 180]], ["糙米饭", 150]],
+  ["z041", "西兰花炒牛肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["牛里脊", 130], ["西兰花", 250]], ["糙米饭", 150]],
+  ["z042", "豆腐虾仁煲", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["嫩豆腐", 200], ["虾仁", 150]], ["糙米饭", 150]],
+  ["z043", "香菇蒸鸡蛋肉饼", "lunch", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["瘦猪肉", 120], ["鸡蛋", 100], ["菌菇（香菇鲜）", 80]], ["糙米饭", 150]],
+  ["z044", "青椒炒里脊", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["猪里脊", 130], ["青椒", 200]], ["糙米饭", 150]],
+  ["z045", "番茄豆皮掉秤汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["番茄", 250], ["千张（豆皮）", 60], ["鸡蛋", 100], ["金针菇", 120], ["上海青", 120]], null],
+  ["z046", "菌菇豆腐虾仁鸡蛋汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["鸡蛋", 100], ["口蘑", 100], ["白玉菇", 100], ["嫩豆腐", 150], ["虾仁", 100], ["西兰花", 100]], null],
+  ["z047", "紫菜虾皮荷包蛋汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["紫菜（干）", 10], ["虾皮", 10], ["鸡蛋", 100]], null],
+  ["z048", "生菜鸡蛋豆腐汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["嫩豆腐", 180], ["生菜", 150], ["鸡蛋", 100]], null],
+  ["z049", "低卡豆腐三鲜汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["白菜", 200], ["嫩豆腐", 180], ["鸡蛋", 100], ["枸杞（干）", 10]], null],
+  ["z050", "冬瓜鸡肉丸子汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["鸡胸肉", 120], ["冬瓜", 300], ["香菜", 20]], null],
+  ["z051", "冬瓜口蘑鸡蛋汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["冬瓜", 300], ["口蘑", 120], ["鸡蛋", 100]], null],
+  ["z052", "番茄豆腐虾", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["番茄", 250], ["嫩豆腐", 150], ["虾仁", 120]], ["糙米饭", 150]],
+  ["z053", "蒜香生菜鸡胸", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["生菜", 180], ["鸡胸肉", 140]], ["糙米饭", 150]],
+  ["z054", "黄瓜鸡丝", "lunch", 15, "boil", ["拌"], "少油少盐", "", [["黄瓜", 200], ["鸡胸肉", 130]], ["糙米饭", 150]],
+  ["z055", "三文鱼配芦笋", "lunch", 15, "pan", ["组合炒菜"], "少油少盐", "", [["三文鱼", 130], ["芦笋", 200]], ["糙米饭", 150]],
+  ["z056", "冬瓜虾仁汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["冬瓜", 300], ["虾仁", 120]], null],
+  ["z057", "西兰花炒口蘑", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["西兰花", 250], ["口蘑", 150]], ["糙米饭", 150]],
+  ["z058", "鸡胸蔬菜沙拉", "lunch", 10, "nocook", ["拌"], "少油少盐", "", [["鸡胸肉", 130], ["生菜", 150], ["番茄", 120], ["黄瓜", 120]], ["糙米饭", 150]],
+  ["z059", "木耳黄瓜鸡丝", "lunch", 15, "boil", ["拌"], "少油少盐", "", [["木耳（水发）", 100], ["黄瓜", 150], ["鸡胸肉", 130]], ["糙米饭", 150]],
+  ["z060", "洋葱牛肉粒", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["洋葱", 120], ["瘦牛肉", 140], ["彩椒", 100]], ["糙米饭", 150]],
+  ["z061", "生菜包牛肉末", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["生菜", 180], ["瘦牛肉", 130]], ["糙米饭", 150]],
+  ["z062", "番茄龙利鱼", "dinner", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["番茄", 300], ["龙利鱼", 150]], ["糙米饭", 120]],
+  ["z063", "西芹百合虾仁", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["芹菜", 180], ["百合", 50], ["虾仁", 120]], ["糙米饭", 150]],
+  ["z064", "海带鸡丝", "dinner", 15, "boil", ["拌"], "少油少盐", "", [["海带（鲜）", 150], ["鸡胸肉", 130]], ["糙米饭", 120]],
+  ["z065", "茄汁豆腐鸡丸", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["番茄", 250], ["嫩豆腐", 150], ["鸡胸肉", 120]], ["糙米饭", 150]],
+  ["z066", "白菜豆腐汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["白菜", 300], ["老豆腐", 180]], null],
+  ["z067", "玉米笋炒鸡胸", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["玉米笋", 150], ["鸡胸肉", 130]], ["糙米饭", 150]],
+  ["z068", "油麦菜牛肉片", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["油麦菜", 250], ["瘦牛肉", 130]], ["糙米饭", 150]],
+  ["z069", "番茄蘑菇烩蛋", "dinner", 25, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["番茄", 250], ["口蘑", 120], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z070", "丝瓜虾仁汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["丝瓜", 300], ["虾仁", 120]], null],
+  ["z071", "香煎豆腐青菜", "lunch", 15, "pan", ["组合炒菜"], "少油少盐", "", [["老豆腐", 180], ["上海青", 200]], ["糙米饭", 150]],
+  ["z072", "藜麦鸡胸能量碗", "lunch", 10, "nocook", ["拌"], "少油少盐", "", [["鸡胸肉", 130], ["玉米", 100], ["番茄", 120], ["黄瓜", 100], ["西兰花", 120]], ["藜麦饭", 150]],
+  ["z073", "鸡胸白菜卷", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 130], ["白菜", 250]], ["糙米饭", 120]],
+  ["z074", "魔芋结鸡丁", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 130], ["彩椒", 100]], ["魔芋结", 200]],
+  ["z075", "西兰花鸡蛋沙拉", "lunch", 10, "nocook", ["拌"], "少油少盐", "", [["西兰花", 250], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z076", "冬瓜海带虾皮汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["冬瓜", 300], ["海带（鲜）", 120], ["虾皮", 10]], null],
+  ["z077", "肉末豆腐蒸蛋", "lunch", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["嫩豆腐", 200], ["鸡蛋", 100], ["瘦猪肉", 80]], ["糙米饭", 150]],
+  ["z078", "彩椒口蘑炒牛肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["瘦牛肉", 140], ["口蘑", 120], ["彩椒", 120]], ["糙米饭", 150]],
+  ["z079", "青椒香干炒肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["猪里脊", 130], ["香干", 100], ["青椒", 150]], ["糙米饭", 150]],
+  ["z080", "山药胡萝卜炖鸡", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 160], ["胡萝卜", 100]], ["山药", 200]],
+  ["z081", "莴笋木耳炒鸡蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["莴笋", 250], ["木耳（水发）", 80], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z082", "蒜蓉小青菜", "dinner", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["上海青", 300]], ["糙米饭", 120]],
+  ["z083", "白菜香菇鸡肉丸汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["鸡胸肉", 130], ["白菜", 200], ["菌菇（香菇鲜）", 80]], null],
+  ["z084", "西葫芦胡萝卜牛肉烩饭", "lunch", 25, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["西葫芦", 150], ["胡萝卜", 80], ["瘦牛肉", 120]], ["藜麦饭", 150]],
+  ["z085", "彩椒牛肉烩饭", "lunch", 25, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["彩椒", 120], ["生菜", 100], ["瘦牛肉", 120]], ["藜麦饭", 150]],
+  ["z086", "西兰花口蘑鸡胸烩饭", "lunch", 25, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["口蘑", 100], ["西兰花", 150], ["鸡胸肉", 130]], ["藜麦饭", 150]],
+  ["z087", "包菜鸡蛋牛肉烩饭", "lunch", 25, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["包菜", 180], ["鸡蛋", 100], ["瘦牛肉", 120]], ["藜麦饭", 150]],
+  ["z088", "香菇蒸滑鸡", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 160], ["菌菇（香菇鲜）", 120]], ["糙米饭", 120]],
+  ["z089", "菠菜鸡蛋牛肉末炒饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["菠菜", 150], ["鸡蛋", 100], ["瘦牛肉", 100], ["白米饭", 150]], null],
+  ["z090", "口蘑四季豆鸡腿肉炒饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["口蘑", 100], ["四季豆", 150], ["鸡腿肉（去皮）", 120], ["白米饭", 150]], null],
+  ["z091", "西兰花口蘑虾仁炒饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["西兰花", 150], ["口蘑", 100], ["虾仁", 120], ["白米饭", 150]], null],
+  ["z092", "彩椒生菜牛肉炒饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["彩椒", 100], ["生菜", 120], ["瘦牛肉", 120], ["白米饭", 150]], null],
+  ["z093", "芦笋口蘑鸡腿肉炒饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["芦笋", 150], ["口蘑", 100], ["鸡腿肉（去皮）", 120], ["白米饭", 150]], null],
+  ["z094", "豆角牛肉末炒饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["豆角", 200], ["瘦牛肉", 100], ["白米饭", 150]], null],
+  ["z095", "葱烧鸡腿肉", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 160], ["洋葱", 80]], ["糙米饭", 150]],
+  ["z096", "青椒炒千张", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["千张（豆皮）", 80], ["青椒", 150], ["木耳（水发）", 60], ["火腿肠", 50]], ["糙米饭", 150]],
+  ["z097", "包菜烧豆腐", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["白菜", 250], ["老豆腐", 180]], ["糙米饭", 150]],
+  ["z098", "虾仁西兰花", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["西兰花", 250], ["虾仁", 130]], ["糙米饭", 150]],
+  ["z099", "香菇炒小油菜", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["菌菇（香菇鲜）", 150], ["油菜", 250]], ["糙米饭", 150]],
+  ["z100", "土豆青椒炒鸡肉", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 140], ["青椒", 120]], ["土豆", 200]],
+  ["z101", "酸辣番茄鸡", "lunch", 25, "braise", ["川菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 150], ["番茄", 300], ["洋葱", 80], ["泡椒", 20]], ["糙米饭", 150]],
+  ["z102", "西兰花口蘑鸡胸肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["鸡胸肉", 140], ["西兰花", 200], ["口蘑", 120]], ["糙米饭", 150]],
+  ["z103", "黄瓜胡萝卜鸡肉木耳", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 130], ["黄瓜", 150], ["胡萝卜", 80], ["木耳（水发）", 60], ["鸡蛋", 50]], ["糙米饭", 150]],
+  ["z104", "双椒鸡", "lunch", 15, "stir", ["川菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 150], ["青椒", 150], ["彩椒", 100]], ["糙米饭", 150]],
+  ["z105", "盐葱鸡肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["鸡腿肉（去皮）", 150], ["白芝麻", 5]], ["糙米饭", 150]],
+  ["z106", "烧椒鸡肉", "lunch", 15, "stir", ["川菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 150], ["青椒", 180]], ["糙米饭", 150]],
+  ["z107", "韭菜花鸡蛋炒饭", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["韭菜花", 120], ["鸡蛋", 100], ["白米饭", 150]], null],
+  ["z108", "秋葵炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["秋葵", 200], ["鸡蛋", 150]], ["糙米饭", 150]],
+  ["z109", "白玉菇炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["白玉菇", 200], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z110", "娃娃菜火腿肠炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["娃娃菜", 250], ["火腿肠", 60], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z111", "白菜鸡蛋焖豆腐", "dinner", 25, "braise", ["焖菜", "一锅出"], "少油少盐", "", [["娃娃菜", 250], ["老豆腐", 150], ["鸡蛋", 100]], ["糙米饭", 120]],
+  ["z112", "白萝卜丝炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["白萝卜", 250], ["鸡蛋", 150], ["芹菜", 80]], ["糙米饭", 150]],
+  ["z113", "韭菜花炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["韭菜花", 180], ["鸡蛋", 150]], ["糙米饭", 150]],
+  ["z114", "白玉菇火腿肠炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["白玉菇", 180], ["火腿肠", 60], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z115", "莴笋炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["莴笋", 280], ["鸡蛋", 150]], ["糙米饭", 150]],
+  ["z116", "豌豆苗炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["豆苗", 200], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z117", "番茄香菇蒸牛肉", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["番茄", 250], ["菌菇（香菇鲜）", 100], ["瘦牛肉", 130]], ["糙米饭", 120]],
+  ["z118", "山药蒸排骨", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["猪排骨", 140], ["胡萝卜", 80]], ["山药", 200]],
+  ["z119", "娃娃菜蒸肉片", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["娃娃菜", 280], ["瘦猪肉", 120]], ["糙米饭", 120]],
+  ["z120", "肉沫蒸蛋", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["瘦猪肉", 80], ["鸡蛋", 100]], ["糙米饭", 120]],
+  ["z121", "番茄豆腐煲", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["嫩豆腐", 200], ["番茄", 300]], ["糙米饭", 120]],
+  ["z122", "西葫芦蒸肉丸", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 120], ["胡萝卜", 60], ["西葫芦", 150]], ["山药", 150]],
+  ["z123", "鲈鱼蒸蛋", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鲈鱼", 150], ["鸡蛋", 100]], ["糙米饭", 120]],
+  ["z124", "时蔬蒸鸡腿", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["鸡腿肉（去皮）", 150], ["胡萝卜", 80]], ["土豆", 200]],
+  ["z125", "番茄鸡片焖西葫芦", "dinner", 25, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["鸡胸肉", 140], ["番茄", 200], ["西葫芦", 180]], ["糙米饭", 120]],
+  ["z126", "香菇豆腐煲", "dinner", 25, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["老豆腐", 150], ["菌菇（香菇鲜）", 100], ["菠菜", 120]], ["糙米饭", 120]],
+  ["z127", "虾仁菌菇汤菜", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["虾仁", 110], ["白玉菇", 120], ["番茄", 200]], null],
+  ["z128", "白灼菜心", "dinner", 15, "boil", ["拌"], "少油少盐", "", [["菜心", 300]], ["糙米饭", 120]],
+  ["z129", "蒜蓉金针菇", "dinner", 25, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["金针菇", 220]], ["糙米饭", 120]],
+  ["z130", "番茄豆腐焖金针菇", "dinner", 25, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["嫩豆腐", 160], ["番茄", 250], ["金针菇", 180]], ["糙米饭", 120]],
+  ["z131", "龙利鱼焖娃娃菜", "dinner", 25, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["龙利鱼", 150], ["娃娃菜", 250]], ["粉丝（干）", 30]],
+  ["z132", "青椒牛柳", "dinner", 25, "braise", ["水油焖菜", "焖菜", "一锅出"], "少油少盐", "", [["牛里脊", 140], ["青椒", 150], ["洋葱", 80]], ["糙米饭", 120]],
+  ["z133", "丝瓜菌菇牛肉汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["瘦牛肉", 130], ["丝瓜", 250], ["海鲜菇", 100]], null],
+  ["z134", "生菜拌牛肉", "dinner", 15, "boil", ["拌"], "少油少盐", "", [["瘦牛肉", 140], ["生菜", 200], ["白芝麻", 5]], ["糙米饭", 120]],
+  ["z135", "潮汕牛肉汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["瘦牛肉", 150], ["芹菜", 100]], null],
+  ["z136", "四季豆炒牛肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["瘦牛肉", 130], ["四季豆", 250], ["彩椒", 60]], ["糙米饭", 150]],
+  ["z137", "牛肉滑蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["瘦牛肉", 130], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z138", "凉拌牛肉", "dinner", 15, "boil", ["拌"], "少油少盐", "", [["瘦牛肉", 150], ["香菜", 40]], ["糙米饭", 120]],
+  ["z139", "西葫芦炒牛肉", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["瘦牛肉", 130], ["西葫芦", 250]], ["糙米饭", 150]],
+  ["z140", "包菜鸡蛋炒鸡胸肉", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["包菜", 220], ["鸡蛋", 50], ["鸡胸肉", 130]], ["糙米饭", 150]],
+  ["z141", "荷兰豆炒鸡蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["荷兰豆", 200], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z142", "包菜炒鸡腿", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["包菜", 250], ["鸡腿肉（去皮）", 150]], ["糙米饭", 150]],
+  ["z143", "生菜鸡蛋炒魔芋结", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["生菜", 180], ["鸡蛋", 100], ["香肠", 50]], ["魔芋结", 200]],
+  ["z144", "娃娃菜炖鸡胸肉", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["娃娃菜", 300], ["鸡胸肉", 140]], ["糙米饭", 150]],
+  ["z145", "低脂素馅蒸饺", "lunch", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["白菜", 180], ["胡萝卜", 60], ["菌菇（香菇鲜）", 80]], ["饺子皮", 60]],
+  ["z146", "菠萝牛肉粒", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["菠萝", 150], ["瘦牛肉", 140]], ["糙米饭", 150]],
+  ["z147", "西兰花香菇炒魔芋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["西兰花", 220], ["菌菇（香菇鲜）", 120]], ["魔芋结", 200]],
+  ["z148", "杏鲍菇炒蛋", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["杏鲍菇", 220], ["鸡蛋", 100]], ["糙米饭", 150]],
+  ["z149", "青椒牛肉丝", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["瘦牛肉", 130], ["青椒", 150], ["胡萝卜", 60]], ["糙米饭", 150]],
+  ["z150", "香菇炒青菜", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["菌菇（香菇鲜）", 150], ["上海青", 250]], ["糙米饭", 150]],
+  ["z151", "凉拌鸡丝黄瓜", "dinner", 15, "boil", ["拌"], "少油少盐", "", [["鸡胸肉", 130], ["黄瓜", 200], ["胡萝卜", 60]], ["糙米饭", 120]],
+  ["z152", "白菜肉丸汤", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["瘦猪肉", 120], ["白菜", 300]], null],
+  ["z153", "香煎三文鱼", "lunch", 15, "pan", ["组合炒菜"], "少油少盐", "", [["三文鱼", 140], ["柠檬", 30]], ["糙米饭", 150]],
+  ["z154", "番茄鱼片", "dinner", 20, "soup", ["炖汤", "一锅出"], "少油少盐", "", [["番茄", 300], ["巴沙鱼", 150]], null],
+  ["z155", "鸡胸肉沙拉", "lunch", 10, "nocook", ["拌"], "少油少盐", "", [["鸡胸肉", 140], ["生菜", 180], ["番茄", 120]], ["糙米饭", 150]],
+  ["z156", "虾仁蒸蛋豆腐", "dinner", 20, "steam", ["蒸菜", "一锅出"], "少油少盐", "", [["虾仁", 100], ["鸡蛋", 100], ["嫩豆腐", 150]], ["糙米饭", 120]],
+  ["z157", "黑椒鸡胸肉沙拉", "lunch", 10, "nocook", ["拌"], "少油少盐", "", [["鸡胸肉", 140], ["生菜", 180], ["番茄", 120]], ["玉米", 120]],
+  ["z158", "肉末豆腐", "lunch", 25, "braise", ["炖菜", "一锅出"], "少油少盐", "", [["瘦猪肉", 100], ["嫩豆腐", 200]], ["糙米饭", 150]],
+  ["z159", "蒜蓉炒空心菜", "dinner", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["空心菜", 300]], ["糙米饭", 120]],
+  ["z160", "玉米毛豆炒鸡丁", "lunch", 15, "stir", ["组合炒菜"], "少油少盐", "", [["毛豆", 80], ["鸡胸肉", 130]], ["玉米", 130]],
+  ["z161", "藕片炒木耳", "lunch", 15, "stir", ["组合炒菜", "一锅出"], "少油少盐", "", [["木耳（水发）", 80], ["胡萝卜", 60]], ["莲藕", 220]],
 ];
 
 /** 食谱食材可用性：任一菜食材/主食不在食材库或未启用，整道不推荐。 */
@@ -2209,6 +2621,709 @@ function recipeComboItems(def: RecipeDef, foods: Food[]): ComboItem[] {
   const dish = resolveComboItems(def[8], foods);
   const staple = def[9] ? resolveComboItems([def[9]], foods) : [];
   return [...dish, ...staple];
+}
+
+/**
+ * 套餐固定公式（2026-12-27 用户定，减脂公式图）：优质碳水 + 优质蛋白
+ * + 膳食纤维，211（蔬菜:肉:主食 = 2:1:1）。每一餐搭配固定、不随机
+ * 拼凑：早餐蛋白 15–25g + 低 GI 碳水 1 份 + 瓜果 100–200g（小番茄/
+ * 黄瓜/蓝莓/猕猴桃/苹果，早上不用生菜菠菜）；午餐蛋白
+ * 1 掌心 + 低 GI 碳水 1 拳头 + 蔬菜 2 拳头；晚餐易消化蛋白 50–100g +
+ * 少量低纤维碳水 + 高水分蔬菜 200g；加餐选 1 种。成品菜（如番茄
+ * 炒蛋）算蛋白一道菜、食材完整保留不拆，另配主食和蔬菜；午晚餐
+ * 蛋白以肉鱼虾为主，鸡蛋豆腐不能单独当一餐蛋白，成品菜含肉才算。
+ */
+const COMBO_FILL: Record<MealType, { staple: [string, number][]; protein: [string, number][]; veg: [string, number][] }> = {
+  breakfast: {
+    staple: [["全麦面包", 60], ["燕麦片（干）", 40], ["玉米", 180], ["红薯", 180]],
+    protein: [["鸡蛋", 100], ["无糖酸奶", 200], ["豆浆（无糖）", 300]],
+    veg: [["圣女果", 150], ["黄瓜", 150], ["蓝莓", 100], ["猕猴桃", 100], ["苹果", 150]],
+  },
+  lunch: {
+    staple: [["糙米饭", 100], ["藜麦饭", 100], ["荞麦面（熟）", 100]],
+    protein: [["鸡胸肉", 130], ["虾仁", 130], ["瘦牛肉", 130]],
+    veg: [["菠菜", 200], ["油菜", 200], ["生菜", 200], ["西兰花", 200], ["白菜", 200]],
+  },
+  dinner: {
+    staple: [["红薯", 150], ["糙米饭", 90], ["玉米", 150]],
+    protein: [["鸡胸肉", 80], ["虾仁", 100], ["鳕鱼", 100]],
+    veg: [["黄瓜", 200], ["冬瓜", 200], ["白菜", 200], ["生菜", 200], ["油菜", 200]],
+  },
+  snack: { staple: [], protein: [], veg: [] },
+};
+
+/** 肉鱼虾蛋白：午晚餐必须有，鸡蛋/豆腐/奶豆不能单独当一餐蛋白。 */
+function isMeatProtein(name: string): boolean {
+  if (/鸡蛋|鹌鹑蛋|牛奶|酸奶|豆浆|豆腐|豆干|香干|千张|天贝|毛豆|黑豆|扁豆|奶酪|蛋白粉|火腿|香肠|燕麦奶|椰子水|拿铁/.test(name)) return false;
+  return /鸡|鸭|牛|猪|羊|兔|肉|鱼|虾|贝|蟹|鱿|蛤|蚝|蛏|海蜇|排骨|里脊/.test(name);
+}
+
+/**
+ * 固定公式克数校准（2026-12-27 用户定）：早餐蛋白 15–25g（蛋 2 个、
+ * 豆浆 300ml、牛奶 250ml）+ 低 GI 碳水 1 份 + 蔬果 100–200g；午餐
+ * 蛋白 1 掌心（肉鱼虾 100–150g）+ 碳水 1 拳头（熟重约 100g，薯芋
+ * 玉米 150–200g）+ 蔬菜 2 拳头（另配 200g）；晚餐易消化蛋白
+ * 50–100g（豆腐 100–120g）+ 少量碳水（饭面 90g、薯芋玉米
+ * 100–150g）+ 高水分蔬菜 200g。油盐不进套餐食材，烹调少油控盐。
+ */
+function calibrateComboItem(
+  item: ComboItem,
+  mealType: MealType,
+  foods: Food[],
+  // 成品菜内部的蔬菜是配菜（青椒 80g、蒜苗 50g 这类），保留菜谱
+  // 原克数只封顶，不每样抬到 150g——此前每样蔬菜都抬到 150–250g，
+  // 一顿四样蔬菜合计 700g，再缩放凑热量就成了 890g（用户截图）。
+  dishVeg = false,
+): ComboItem {
+  const slot = comboSlotOf(item);
+  const clamp = (g: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, g));
+  let name = item.name;
+  let grams = item.grams;
+  if (slot === "staple") {
+    if (name === "白米饭") name = "糙米饭";
+    if (/糙米饭|藜麦饭|荞麦面/.test(name)) grams = mealType === "dinner" ? 90 : 100;
+    else if (/粥/.test(name)) grams = 250;
+    else if (name.includes("燕麦片")) grams = 40;
+    else if (name.includes("全麦面包")) grams = 60;
+    else if (name.includes("馒头")) grams = 80;
+    else if (name.includes("粉丝")) grams = 40;
+    else if (/土豆|山药|玉米|红薯|紫薯|南瓜|芋头|莲藕/.test(name)) {
+      grams = mealType === "dinner" ? clamp(grams, 100, 150) : clamp(grams, 150, 180);
+    } else if (/鹰嘴豆|红豆|绿豆/.test(name)) grams = 100;
+    else grams = clamp(grams, 75, 100);
+  } else if (slot === "protein") {
+    if (name === "鸡蛋" || name === "鹌鹑蛋") grams = mealType === "breakfast" ? 100 : clamp(grams, 50, 100);
+    else if (/豆浆/.test(name)) grams = mealType === "breakfast" ? 300 : clamp(grams, 200, 300);
+    else if (/牛奶|燕麦奶|椰子水|拿铁/.test(name)) grams = mealType === "breakfast" ? 250 : clamp(grams, 200, 250);
+    else if (/酸奶/.test(name)) grams = clamp(grams, 150, 200);
+    else if (/奶酪|蛋白粉/.test(name)) grams = 30;
+    else if (/豆腐/.test(name)) grams = mealType === "dinner" ? clamp(grams, 100, 120) : clamp(grams, 150, 200);
+    else if (/豆干|香干/.test(name)) grams = clamp(grams, 80, 100);
+    else if (/千张/.test(name)) grams = clamp(grams, 60, 80);
+    else if (/天贝/.test(name)) grams = clamp(grams, 100, 120);
+    else if (/毛豆|黑豆|扁豆/.test(name)) grams = clamp(grams, 100, 120);
+    else if (/火腿|香肠|腊/.test(name)) grams = clamp(grams, 40, 60);
+    else grams = mealType === "dinner" ? clamp(grams, 50, 100) : clamp(grams, 100, 150);
+  } else if (slot === "veg") {
+    grams = isFruit(name)
+      ? clamp(grams, 100, 150)
+      : dishVeg
+        ? Math.min(grams, 200)
+        : mealType === "breakfast"
+          ? clamp(grams, 100, 200)
+          : clamp(grams, 150, 250);
+  }
+  if (name === item.name && grams === item.grams) return item;
+  const food = foods.find((f) => f.name === name);
+  if (food) return itemFromFood(food, grams);
+  const [resolved] = resolveComboItems([[name, grams]], foods);
+  return resolved ?? rescaleComboItem(item, grams, foods);
+}
+
+function comboSlotOf(item: ComboItem): "staple" | "protein" | "veg" | null {
+  const cat = normalizeCategory(item.category);
+  if (cat === "主食") return "staple";
+  if (cat === "蛋白质") return "protein";
+  if (cat === "蔬菜") return "veg";
+  return null;
+}
+
+/** 套餐缺哪样（固定公式）：碳水主食 + 蛋白成品菜 + 蔬菜齐全；
+ * 午晚餐蛋白须含肉鱼虾，鸡蛋豆腐不能单独当一餐蛋白。加餐选 1 种。 */
+/**
+ * 一个菜就够（2026-12-27 用户定）：晚餐汤类、午餐炒饭拌饭烩饭、
+ * 一锅焖菜本身就是一顿，只写菜本身，不硬拼主食/另配蔬菜/补肉；
+ * 其他成品菜才按碳水+肉蛋白+蔬菜三样拼。分类口径与食谱库一致
+ * （川菜酸汤不算汤类）。共 114 道：汤 52、炒饭拌饭 22、焖菜 40。
+ */
+function recipeCategoryOf(def: RecipeDef): string {
+  const name = def[1];
+  const tags = def[5];
+  if (tags.includes("川菜") || /麻婆|干锅|香辣|酸汤|麻辣|椒麻|辣椒炒鸡蛋|鱼香|宫保|水煮|藤椒|酸辣|回锅|干煸/.test(name)) return "川菜";
+  if (/炒饭|拌饭|饭$/.test(name)) return "炒饭拌饭";
+  if (tags.includes("炖汤") || /汤|羹|粥/.test(name)) return "汤类";
+  if (tags.includes("拌") || /凉拌|沙拉|捞汁|白灼/.test(name)) return "凉拌";
+  if (/煎|烤/.test(name)) return "煎烤";
+  if (tags.includes("蒸菜") || name.includes("蒸")) return "蒸菜一锅蒸";
+  if (tags.includes("炖菜") || /炖|煲|卤|烧/.test(name)) return "炖煲";
+  if (tags.includes("焖菜") || tags.includes("水油焖菜") || name.includes("焖")) return "焖菜";
+  return "炒菜";
+}
+
+function oneDishDef(comboName: string, mealType: MealType): RecipeDef | undefined {
+  const def = RECIPES.find((d) => d[1] === comboName && d[2] === mealType);
+  if (!def) return undefined;
+  const category = recipeCategoryOf(def);
+  return category === "汤类" || category === "炒饭拌饭" || category === "焖菜" ? def : undefined;
+}
+
+function comboMissingSlots(items: ComboItem[], mealType: MealType, comboName = ""): string[] {
+  const active = items.filter((i) => i.state === "normal");
+  if (mealType === "snack") return active.length === 1 ? [] : ["加餐只选1种"];
+  // 一个菜就够：汤/炒饭/一锅焖菜不要求主食、肉、另配蔬菜齐全。
+  if (oneDishDef(comboName, mealType)) return active.length >= 1 ? [] : ["菜本身"];
+  const missing: string[] = [];
+  if (!active.some((i) => comboSlotOf(i) === "staple")) missing.push("主食");
+  if (mealType === "lunch" || mealType === "dinner") {
+    if (!active.some((i) => isMeatProtein(i.name))) missing.push("肉鱼虾");
+    // 另配蔬菜：成品菜内部的蔬菜不算，须另有一份蔬菜。
+    const def = RECIPES.find((d) => d[1] === comboName && d[2] === mealType);
+    const dishNames = new Set((def?.[8] ?? []).map(([n]) => n));
+    const sideVeg = active.some(
+      (i) =>
+        comboSlotOf(i) === "veg" &&
+        !dishNames.has(i.name) &&
+        ![...dishNames].some((n) => n.includes(i.name) || i.name.includes(n)) &&
+        !(def === undefined && comboName.includes(i.name.replace(/（[^）]*）/g, ""))),
+    );
+    if (!sideVeg) missing.push("另配蔬菜");
+  } else {
+    if (!active.some((i) => comboSlotOf(i) === "protein")) missing.push("蛋白质");
+    if (!active.some((i) => comboSlotOf(i) === "veg")) missing.push("蔬菜水果");
+  }
+  return missing;
+}
+
+function comboStructureOk(items: ComboItem[], mealType: MealType, comboName = ""): boolean {
+  return comboMissingSlots(items, mealType, comboName).length === 0;
+}
+
+function rescaleComboItem(item: ComboItem, grams: number, foods: Food[]): ComboItem {
+  const food = foods.find((f) => f.name === item.name);
+  if (food) return itemFromFood(food, grams);
+  const ratio = item.grams > 0 ? grams / item.grams : 1;
+  return {
+    ...item,
+    grams: Math.round(grams),
+    kcal: Math.round(item.kcal * ratio),
+    protein: round1(item.protein * ratio),
+    carbs: round1(item.carbs * ratio),
+    fat: round1(item.fat * ratio),
+    fiber: round1(item.fiber * ratio),
+  };
+}
+
+/** 补齐食材的固定选择：按菜名定版轮换（同一道菜每次配同一样，
+ * 存进套餐后固定不变，不随机拼凑），避开成品菜里已有的食材。
+ * 另配蔬菜午餐深色 2 拳头 200g、晚餐高水分 200g；无肉菜补的肉
+ * 在鸡胸/虾仁/瘦牛肉（晚餐鳕鱼）间轮换，缺主食在低 GI 主食间轮换。 */
+function fixedFill(
+  mealType: MealType,
+  slot: "staple" | "protein" | "veg",
+  seedName: string,
+  taken: Set<string>,
+  foods: Food[],
+  offset = 0,
+): ComboItem | undefined {
+  const options = COMBO_FILL[mealType][slot];
+  if (options.length === 0) return undefined;
+  const seed = [...seedName].reduce((a, ch) => a + ch.charCodeAt(0), 0);
+  // 补的食材优先选食材库里启用、且没标不爱吃/买不到的（如鳕鱼被
+  // 停用时补肉轮换跳过鳕鱼），全不可用时才退回原轮换。
+  const usable = (name: string): boolean => {
+    const food = foods.find((f) => f.name === name);
+    return !!food && food.enabled && food.preference !== "dislike" && food.preference !== "unavailable";
+  };
+  for (const requireUsable of [true, false]) {
+    for (let k = 0; k < options.length; k++) {
+      const picked = options[(seed + offset + k) % options.length];
+      if (!picked || taken.has(picked[0])) continue;
+      if (requireUsable && !usable(picked[0])) continue;
+      const [item] = resolveComboItems([picked], foods);
+      if (item) return item;
+    }
+  }
+  return undefined;
+}
+
+function fixedSideVeg(mealType: MealType, seedName: string, taken: Set<string>, foods: Food[]): ComboItem | undefined {
+  return fixedFill(mealType, "veg", seedName, taken, foods);
+}
+
+/**
+ * 把一套食材补齐成固定公式一顿：成品菜食材完整保留不拆（鸡蛋番茄
+ * 是一道菜），另配碳水主食和蔬菜；午晚餐没有肉鱼虾时补一份肉
+ * （鸡蛋豆腐不能单独当一餐蛋白）。separateVeg 用于食谱收藏/加入：
+ * 菜里的蔬菜不算另配蔬菜，固定再配一份蔬菜。
+ */
+function completeComboItems(
+  items: ComboItem[],
+  mealType: MealType,
+  foods: Food[],
+  seedName = "",
+  separateVeg = false,
+): ComboItem[] {
+  const active = items.filter((i) => i.state === "normal");
+  // 一个菜就够：汤/炒饭/一锅焖菜只留菜本身食材，不补主食蔬菜肉。
+  const oneDish = seedName ? oneDishDef(seedName, mealType) : undefined;
+  if (oneDish) {
+    const dishNames = new Set(oneDish[8].map(([n]) => n));
+    const dishOnly = active.filter((i) => dishNames.has(i.name));
+    return dishOnly.length > 0 ? dishOnly : active;
+  }
+  if (mealType === "snack") {
+    return active.slice(0, 1).map((i) =>
+      comboSlotOf(i) === "veg" && i.grams > 200 ? rescaleComboItem(i, 200, foods) : i,
+    );
+  }
+  const vegCount = active.filter((i) => comboSlotOf(i) === "veg" && !isFruit(i.name)).length;
+  const kept = active.map((i) =>
+    calibrateComboItem(i, mealType, foods, separateVeg || vegCount > 1),
+  );
+  const taken = new Set(kept.map((i) => i.name));
+  const fill = (slot: "staple" | "protein", offset: number): ComboItem | undefined => {
+    const item = fixedFill(mealType, slot, seedName, taken, foods, offset);
+    if (item) taken.add(item.name);
+    return item;
+  };
+  const staple = kept.some((i) => comboSlotOf(i) === "staple") ? undefined : fill("staple", 0);
+  const protein =
+    mealType === "lunch" || mealType === "dinner"
+      ? kept.some((i) => isMeatProtein(i.name))
+        ? undefined
+        : fill("protein", 1)
+      : kept.some((i) => comboSlotOf(i) === "protein")
+        ? undefined
+        : fill("protein", 1);
+  const veg =
+    separateVeg || !kept.some((i) => comboSlotOf(i) === "veg")
+      ? fixedSideVeg(mealType, seedName, taken, foods)
+      : undefined;
+  // 顺序固定：碳水主食在前，成品菜食材居中（不拆），补的肉、另配蔬菜在后。
+  const keptStaples = kept.filter((i) => comboSlotOf(i) === "staple");
+  const keptDish = kept.filter((i) => comboSlotOf(i) !== "staple");
+  return [
+    ...(staple ? [staple] : []),
+    ...keptStaples,
+    ...keptDish,
+    ...(protein ? [protein] : []),
+    ...(veg ? [veg] : []),
+  ];
+}
+
+/**
+ * 无肉午晚餐套餐的固定替换（2026-12-27 用户定：蛋白以肉鱼虾为主，
+ * 鸡蛋豆腐不能单独当一餐蛋白）：换成食谱库里含肉的成品菜，餐次不变。
+ * [旧套餐名, 新食谱 id]
+ */
+const MEAT_COMBO_REPLACEMENTS: Record<string, string> = {
+  "番茄炒蛋": "x029", // 番茄牛肉鸡蛋
+  "白菜炖豆腐": "x047", // 牛肉炒菠菜
+  "茄子蒸豆干": "x170", // 茄子炒肉末
+  "木耳炒鸡蛋": "x007", // 木耳炒肉
+  "海带豆腐汤": "x016", // 西兰花胡萝卜炒虾仁
+  "冬瓜口蘑汤": "x078", // 冬瓜炒花甲
+  "菠菜豆腐汤": "x048", // 清蒸鲈鱼配菠菜
+  "豆芽炒鸡蛋": "y006", // 黄豆芽牛肉汤
+  "油菜炒香菇": "z088", // 香菇蒸滑鸡
+  "包菜炒鸡蛋": "x040", // 黄瓜炒虾仁
+  "茄子拌豆干": "x075", // 丝瓜蒸肉丸
+};
+
+/**
+ * 一次性把系统套餐与食谱收藏定版为固定公式（2026-12-27 用户定）：
+ * 碳水主食 + 蛋白成品菜（食材完整不拆）+ 另配蔬菜，211；午晚餐
+ * 含肉鱼虾，无肉的系统套餐换含肉成品菜；早餐按蛋白 15–25g 校准，
+ * 晚餐蛋白 50–100g、主食少量、蔬菜 200g。只动没划掉/没标买不到
+ * 的套餐，用户调整过的状态保留；纯自建套餐不动。定版后每套固定
+ * 搭配，不随机拼凑。
+ */
+async function syncCombosFormulaV3(ctx: Ctx, foods: Food[]): Promise<void> {
+  if (await kvGet(ctx, "combos_formula_v6")) return;
+  const db = ctx.db<typeof schema>();
+  const combos = await loadCombos(ctx);
+  for (const combo of combos) {
+    if (!combo.isPreset && combo.source !== "食谱收藏") continue;
+    if (combo.items.some((i) => i.state !== "normal")) continue;
+    const meal = combo.mealType;
+    let name = combo.name;
+    let items: ComboItem[];
+    if (meal === "lunch" || meal === "dinner") {
+      const replacementId =
+        combo.isPreset && !combo.items.some((i) => isMeatProtein(i.name))
+          ? MEAT_COMBO_REPLACEMENTS[combo.name]
+          : undefined;
+      const def =
+        (replacementId ? RECIPES.find((d) => d[0] === replacementId && d[2] === meal) : undefined) ??
+        RECIPES.find((d) => d[1] === combo.name && d[2] === meal);
+      if (def) {
+        name = def[1];
+        const dish = resolveComboItems(def[8], foods).map((i) => calibrateComboItem(i, meal, foods, true));
+        const dishNames = new Set(dish.map((i) => i.name));
+        const existingStaple = combo.items.find((i) => comboSlotOf(i) === "staple" && !dishNames.has(i.name));
+        const staple =
+          (existingStaple ? calibrateComboItem(existingStaple, meal, foods) : undefined) ??
+          (def[9] ? resolveComboItems([def[9]], foods).map((i) => calibrateComboItem(i, meal, foods))[0] : undefined) ??
+          resolveComboItems([COMBO_FILL[meal].staple[0] ?? ["糙米饭", 100]], foods)[0];
+        const existingVeg = combo.items.find(
+          (i) =>
+            comboSlotOf(i) === "veg" &&
+            !dishNames.has(i.name) &&
+            i.name !== staple?.name &&
+            ![...dishNames].some((n) => n.includes(i.name) || i.name.includes(n)),
+        );
+        const taken = new Set([...dishNames, ...(staple ? [staple.name] : [])]);
+        const veg = existingVeg
+          ? rescaleComboItem(existingVeg, 200, foods)
+          : fixedSideVeg(meal, name, taken, foods);
+        items = [...(staple ? [staple] : []), ...dish, ...(veg ? [veg] : [])];
+      } else {
+        items = completeComboItems(combo.items, meal, foods, combo.name, true);
+      }
+    } else if (meal === "breakfast") {
+      items = combo.items.map((i) => calibrateComboItem(i, meal, foods));
+      // 每套固定三种菜名：成品菜里的蔬果不算第三样，另配一份蔬果。
+      const breakfastSide: Record<string, [string, number]> = {
+        "菠菜鸡蛋饼": ["圣女果", 150],
+        "番茄鸡蛋荞麦面": ["黄瓜", 150],
+      };
+      const side = breakfastSide[combo.name];
+      if (side && !items.some((i) => i.name === side[0])) {
+        items = [...items, ...resolveComboItems([side], foods)];
+      }
+    } else {
+      // 加餐选 1 种：两样拼的加餐定版为单样。
+      const snackSingle: Record<string, [string, [string, number]]> = {
+        "草莓酸奶": ["草莓", ["草莓", 150]],
+        "核桃牛奶": ["核桃", ["核桃", 15]],
+        "蓝莓酸奶": ["蓝莓", ["蓝莓", 100]],
+      };
+      const single = combo.isPreset ? snackSingle[combo.name] : undefined;
+      if (!single) continue;
+      name = single[0];
+      items = resolveComboItems([single[1]], foods);
+    }
+    if (name === combo.name && comboItemSignature(items) === comboItemSignature(combo.items)) continue;
+    await db
+      .update(schema.combos)
+      .set({ name, items: JSON.stringify(items) })
+      .where(eq(schema.combos.id, combo.id));
+  }
+  await kvSet(ctx, "combos_formula_v6", "1");
+}
+
+/**
+ * 早餐瓜果（2026-12-27 用户定，参考其减脂公式图）：早上不适合生菜、
+ * 菠菜，早餐蔬果换小番茄/黄瓜/蓝莓/猕猴桃/苹果等瓜果。一次性把
+ * 系统早餐套餐里的生菜/菠菜换掉（按套餐名定版轮换、避开套内已有
+ * 食材，克数瓜果 100–150g）；带生菜/菠菜名的早餐菜一并改名换食材
+ * （菠菜鸡蛋饼→番茄鸡蛋饼、千张卷生菜→千张卷黄瓜），用户划掉/
+ * 标买不到的状态保留，自建套餐不动。午晚餐蔬菜不受影响。
+ */
+async function syncBreakfastFruitV1(ctx: Ctx, foods: Food[]): Promise<void> {
+  if (await kvGet(ctx, "breakfast_fruit_v1")) return;
+  const db = ctx.db<typeof schema>();
+  const combos = await loadCombos(ctx);
+  const options = COMBO_FILL.breakfast.veg;
+  for (const combo of combos) {
+    if (!combo.isPreset || combo.mealType !== "breakfast") continue;
+    if (!combo.items.some((i) => i.name === "生菜" || i.name === "菠菜")) continue;
+    let name = combo.name;
+    const taken = new Set(
+      combo.items.filter((i) => i.name !== "生菜" && i.name !== "菠菜").map((i) => i.name),
+    );
+    const seed = [...combo.name].reduce((a, ch) => a + ch.charCodeAt(0), 0);
+    let cursor = 0;
+    const pickFruit = (): [string, number] => {
+      for (const requireUsable of [true, false]) {
+        for (let k = 0; k < options.length; k++) {
+          const picked = options[(seed + cursor + k) % options.length];
+          if (!picked || taken.has(picked[0])) continue;
+          const food = foods.find((f) => f.name === picked[0]);
+          if (requireUsable && (!food || !food.enabled || food.preference === "dislike" || food.preference === "unavailable")) continue;
+          cursor += k + 1;
+          taken.add(picked[0]);
+          return picked;
+        }
+      }
+      return ["黄瓜", 150];
+    };
+    const swap = (item: ComboItem, def: [string, number]): ComboItem => {
+      const [resolved] = resolveComboItems([def], foods);
+      return resolved ? { ...resolved, state: item.state } : item;
+    };
+    let items: ComboItem[];
+    if (name === "菠菜鸡蛋饼") {
+      // 菜里的菠菜换番茄成番茄鸡蛋饼，另配的小番茄换黄瓜避免番茄叠番茄。
+      name = "番茄鸡蛋饼";
+      taken.add("番茄");
+      items = combo.items.map((i) =>
+        i.name === "菠菜" ? swap(i, ["番茄", 150]) : i.name === "圣女果" ? swap(i, ["黄瓜", 150]) : i,
+      );
+    } else if (name === "千张卷生菜" || name === "玉米千张生菜卷") {
+      name = name === "千张卷生菜" ? "千张卷黄瓜" : "玉米千张黄瓜卷";
+      taken.add("黄瓜");
+      items = combo.items.map((i) => (i.name === "生菜" || i.name === "菠菜" ? swap(i, ["黄瓜", 150]) : i));
+    } else {
+      items = combo.items.map((i) => {
+        if (i.name !== "生菜" && i.name !== "菠菜") return i;
+        const def = pickFruit();
+        name = name.split(i.name).join(def[0] === "圣女果" ? "小番茄" : def[0]);
+        return swap(i, def);
+      });
+    }
+    await db
+      .update(schema.combos)
+      .set({ name, items: JSON.stringify(items) })
+      .where(eq(schema.combos.id, combo.id));
+  }
+  await kvSet(ctx, "breakfast_fruit_v1", "1");
+}
+
+/**
+ * 食谱全拼套餐（2026-12-27 用户定）：439 道食谱全部按减脂公式图
+ * 逻辑拼成套餐——碳水主食 + 肉蛋白成品菜（食材完整不拆）+ 另配
+ * 蔬菜，211，午晚餐顿顿有肉（无肉菜补一份鸡胸/虾仁/瘦牛肉/鳕鱼，
+ * 按菜名定版轮换），每套三种菜名显示；早餐/加餐套餐保留。
+ * 一次性补齐缺的：已有同名同餐次套餐（系统套餐/食谱收藏/用户改过
+ * 的）不重复插入、不覆盖用户调整；新插入的标系统套餐、来源
+ * 「食谱全拼」。同步后用户删套餐不再塞回。
+ */
+async function syncAllRecipeCombosV1(ctx: Ctx, foods: Food[]): Promise<void> {
+  if (await kvGet(ctx, "combos_all_recipes_v1")) return;
+  const db = ctx.db<typeof schema>();
+  const combos = await loadCombos(ctx);
+  const existing = new Set(combos.map((c) => `${c.mealType}:${c.name}`));
+  const values = RECIPES.filter((def) => !existing.has(`${def[2]}:${def[1]}`)).map((def) => ({
+    name: def[1],
+    source: "食谱全拼",
+    mealType: def[2],
+    items: JSON.stringify(
+      completeComboItems(recipeComboItems(def, foods), def[2], foods, def[1], true),
+    ),
+    isPreset: 1,
+  }));
+  for (let i = 0; i < values.length; i += 100) {
+    await db.insert(schema.combos).values(values.slice(i, i + 100));
+  }
+  await kvSet(ctx, "combos_all_recipes_v1", "1");
+}
+
+/**
+ * 全拼补齐食材可用性修复：补的肉/主食/另配蔬菜若是用户已停用或
+ * 标了不爱吃/买不到的食材（如鳕鱼被停用），换成同槽位可用的
+ * 轮换选择，整套不因补的食材不可用；成品菜本身的食材不动，
+ * 用户划掉/标买不到的状态保留。
+ */
+async function syncAllRecipeCombosV2(ctx: Ctx, foods: Food[]): Promise<void> {
+  if (await kvGet(ctx, "combos_all_recipes_v2")) return;
+  const db = ctx.db<typeof schema>();
+  const combos = await loadCombos(ctx);
+  const unusable = (name: string): boolean => {
+    const food = foods.find((f) => f.name === name);
+    return !food || !food.enabled || food.preference === "dislike" || food.preference === "unavailable";
+  };
+  for (const combo of combos) {
+    if (!combo.isPreset || combo.source !== "食谱全拼") continue;
+    const def = RECIPES.find((d) => d[1] === combo.name && d[2] === combo.mealType);
+    if (!def) continue;
+    const dishNames = new Set([...def[8].map(([n]) => n), ...(def[9] ? [def[9][0]] : [])]);
+    // 白米饭在套餐里校准为糙米饭，不算补的食材。
+    if (dishNames.has("白米饭")) dishNames.add("糙米饭");
+    const taken = new Set(combo.items.map((i) => i.name));
+    let changed = false;
+    const items = combo.items.map((item) => {
+      if (dishNames.has(item.name) || !unusable(item.name)) return item;
+      const slot = comboSlotOf(item);
+      if (!slot) return item;
+      taken.delete(item.name);
+      const replacement = fixedFill(combo.mealType, slot, combo.name, taken, foods, slot === "protein" ? 1 : 0);
+      if (!replacement || replacement.name === item.name) {
+        taken.add(item.name);
+        return item;
+      }
+      taken.add(replacement.name);
+      changed = true;
+      return { ...replacement, state: item.state };
+    });
+    if (changed) {
+      await db
+        .update(schema.combos)
+        .set({ items: JSON.stringify(items) })
+        .where(eq(schema.combos.id, combo.id));
+    }
+  }
+  await kvSet(ctx, "combos_all_recipes_v2", "1");
+}
+
+/**
+ * 早餐扩套（2026-12-27 用户定，参考其减脂公式图早餐搭配）：早餐从
+ * 15 套扩到 65 套。每套固定公式：低 GI 碳水 1 份（燕麦/全麦/红薯/
+ * 玉米/粥等）+ 优质蛋白 15–25g（鸡蛋+豆浆/牛奶、希腊酸奶、虾仁、
+ * 鸡胸、豆干+豆浆等）+ 瓜果 100–150g（小番茄/黄瓜/蓝莓/猕猴桃/
+ * 苹果/草莓，不用生菜菠菜）。一次性补齐：同名或同食材组合的已有
+ * 早餐不重复，用户删后不塞回。
+ * [name, [[foodName, grams], ...]]
+ */
+const BREAKFAST_EXPAND_DEFS: [string, [string, number][]][] = [
+  ["燕麦鸡蛋豆浆蓝莓", [["燕麦片（干）", 40], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["蓝莓", 100]]],
+  ["燕麦希腊酸奶草莓", [["燕麦片（干）", 40], ["希腊酸奶（无糖）", 170], ["草莓", 120]]],
+  ["燕麦蛋奶猕猴桃", [["燕麦片（干）", 40], ["鸡蛋", 100], ["低脂牛奶", 250], ["猕猴桃", 100]]],
+  ["燕麦蛋白粉蓝莓", [["燕麦片（干）", 40], ["蛋白粉（乳清）", 30], ["蓝莓", 100]]],
+  ["全麦鸡蛋豆浆苹果", [["全麦面包", 60], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["苹果", 150]]],
+  ["全麦奶酪蛋黄瓜", [["全麦面包", 60], ["奶酪", 30], ["鸡蛋", 50], ["黄瓜", 150]]],
+  ["全麦鸡胸小番茄", [["全麦面包", 70], ["鸡胸肉", 100], ["圣女果", 150]]],
+  ["全麦虾仁蛋黄瓜", [["全麦面包", 60], ["虾仁", 80], ["鸡蛋", 50], ["黄瓜", 150]]],
+  ["馒头豆干豆浆黄瓜", [["全麦馒头", 80], ["豆干", 50], ["豆浆（无糖）", 300], ["黄瓜", 150]]],
+  ["馒头鸡蛋豆浆小番茄", [["全麦馒头", 80], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["圣女果", 150]]],
+  ["馒头千张豆浆黄瓜", [["全麦馒头", 80], ["千张（豆皮）", 60], ["豆浆（无糖）", 200], ["黄瓜", 150]]],
+  ["玉米鸡蛋豆浆蓝莓", [["玉米", 200], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["蓝莓", 100]]],
+  ["玉米希腊酸奶苹果", [["玉米", 200], ["希腊酸奶（无糖）", 170], ["苹果", 150]]],
+  ["玉米虾仁蛋小番茄", [["玉米", 200], ["虾仁", 80], ["鸡蛋", 50], ["圣女果", 150]]],
+  ["玉米毛豆豆浆黄瓜", [["玉米", 200], ["毛豆", 100], ["豆浆（无糖）", 200], ["黄瓜", 150]]],
+  ["红薯蛋奶蓝莓", [["红薯", 200], ["鸡蛋", 100], ["低脂牛奶", 250], ["蓝莓", 100]]],
+  ["红薯希腊酸奶猕猴桃", [["红薯", 200], ["希腊酸奶（无糖）", 170], ["猕猴桃", 100]]],
+  ["红薯鸡胸黄瓜", [["红薯", 200], ["鸡胸肉", 80], ["黄瓜", 150]]],
+  ["红薯酸奶蛋草莓", [["红薯", 200], ["无糖酸奶", 200], ["鸡蛋", 100], ["草莓", 120]]],
+  ["紫薯鸡蛋豆浆苹果", [["紫薯", 180], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["苹果", 150]]],
+  ["紫薯希腊酸奶蓝莓", [["紫薯", 180], ["希腊酸奶（无糖）", 170], ["蓝莓", 100]]],
+  ["紫薯豆干豆浆小番茄", [["紫薯", 180], ["豆干", 50], ["豆浆（无糖）", 300], ["圣女果", 150]]],
+  ["芋头蛋奶小番茄", [["芋头", 200], ["鸡蛋", 100], ["低脂牛奶", 250], ["圣女果", 150]]],
+  ["芋头虾仁蛋黄瓜", [["芋头", 200], ["虾仁", 80], ["鸡蛋", 50], ["黄瓜", 150]]],
+  ["芋头毛豆豆浆苹果", [["芋头", 200], ["毛豆", 100], ["豆浆（无糖）", 200], ["苹果", 150]]],
+  ["小米粥鸡蛋豆浆黄瓜", [["小米粥", 300], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["黄瓜", 150]]],
+  ["小米粥豆腐蛋小番茄", [["小米粥", 300], ["老豆腐", 120], ["鸡蛋", 50], ["圣女果", 150]]],
+  ["小米粥虾仁蛋蓝莓", [["小米粥", 300], ["虾仁", 80], ["鸡蛋", 50], ["蓝莓", 100]]],
+  ["小米粥豆干豆浆苹果", [["小米粥", 300], ["豆干", 50], ["豆浆（无糖）", 300], ["苹果", 150]]],
+  ["杂粮粥鸡蛋豆浆蓝莓", [["杂粮粥", 300], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["蓝莓", 100]]],
+  ["杂粮粥毛豆豆浆小番茄", [["杂粮粥", 300], ["毛豆", 100], ["豆浆（无糖）", 200], ["圣女果", 150]]],
+  ["杂粮粥鸡胸黄瓜", [["杂粮粥", 300], ["鸡胸肉", 80], ["黄瓜", 150]]],
+  ["杂粮粥千张豆浆苹果", [["杂粮粥", 300], ["千张（豆皮）", 60], ["豆浆（无糖）", 200], ["苹果", 150]]],
+  ["南瓜鸡蛋豆浆猕猴桃", [["南瓜", 250], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["猕猴桃", 100]]],
+  ["南瓜燕麦希腊酸奶草莓", [["南瓜", 250], ["燕麦片（干）", 40], ["希腊酸奶（无糖）", 170], ["草莓", 120]]],
+  ["南瓜燕麦虾仁蛋黄瓜", [["南瓜", 250], ["燕麦片（干）", 40], ["虾仁", 80], ["鸡蛋", 50], ["黄瓜", 150]]],
+  ["荞麦面鸡蛋豆浆黄瓜", [["荞麦面（熟）", 150], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["黄瓜", 150]]],
+  ["荞麦面鸡胸小番茄", [["荞麦面（熟）", 150], ["鸡胸肉", 80], ["圣女果", 150]]],
+  ["荞麦面虾仁蛋蓝莓", [["荞麦面（熟）", 150], ["虾仁", 80], ["鸡蛋", 50], ["蓝莓", 100]]],
+  ["土豆蛋奶小番茄", [["土豆", 200], ["鸡蛋", 100], ["低脂牛奶", 250], ["圣女果", 150]]],
+  ["土豆希腊酸奶黄瓜", [["土豆", 200], ["希腊酸奶（无糖）", 170], ["黄瓜", 150]]],
+  ["土豆鸡胸苹果", [["土豆", 200], ["鸡胸肉", 80], ["苹果", 150]]],
+  ["山药鸡蛋豆浆草莓", [["山药", 200], ["鸡蛋", 100], ["豆浆（无糖）", 300], ["草莓", 120]]],
+  ["山药豆腐蛋黄瓜", [["山药", 200], ["老豆腐", 120], ["鸡蛋", 50], ["黄瓜", 150]]],
+  ["山药毛豆豆浆猕猴桃", [["山药", 200], ["毛豆", 100], ["豆浆（无糖）", 200], ["猕猴桃", 100]]],
+  ["燕麦酸奶蛋苹果", [["燕麦片（干）", 40], ["无糖酸奶", 200], ["鸡蛋", 100], ["苹果", 150]]],
+  ["全麦希腊酸奶蓝莓", [["全麦面包", 60], ["希腊酸奶（无糖）", 170], ["蓝莓", 100]]],
+  ["玉米蛋奶猕猴桃", [["玉米", 200], ["鸡蛋", 100], ["低脂牛奶", 250], ["猕猴桃", 100]]],
+  ["红薯豆干豆浆小番茄", [["红薯", 200], ["豆干", 50], ["豆浆（无糖）", 300], ["圣女果", 150]]],
+  ["紫薯虾仁蛋黄瓜", [["紫薯", 180], ["虾仁", 80], ["鸡蛋", 50], ["黄瓜", 150]]],
+  ["小米粥鹌鹑蛋橙子", [["小米粥", 300], ["鹌鹑蛋", 100], ["牛奶", 200], ["橙子", 150]]],
+  ["杂粮粥豆腐蛋猕猴桃", [["杂粮粥", 300], ["老豆腐", 120], ["鸡蛋", 50], ["猕猴桃", 100]]],
+  ["南瓜燕麦豆干豆浆苹果", [["南瓜", 250], ["燕麦片（干）", 40], ["豆干", 50], ["豆浆（无糖）", 300], ["苹果", 150]]],
+  ["芋头希腊酸奶蓝莓", [["芋头", 200], ["希腊酸奶（无糖）", 170], ["蓝莓", 100]]],
+  ["馒头鸡胸小番茄", [["全麦馒头", 80], ["鸡胸肉", 80], ["圣女果", 150]]],
+];
+
+async function syncBreakfastExpandV1(ctx: Ctx, foods: Food[]): Promise<void> {
+  if (await kvGet(ctx, "breakfast_expand_v1")) return;
+  const db = ctx.db<typeof schema>();
+  const combos = await loadCombos(ctx);
+  const breakfast = combos.filter((c) => c.mealType === "breakfast");
+  const names = new Set(breakfast.map((c) => c.name));
+  const signatures = new Set(
+    breakfast.map((c) => c.items.map((i) => i.name).sort().join("|")),
+  );
+  const values: { name: string; source: string; mealType: MealType; items: string; isPreset: number }[] = [];
+  for (const [name, defItems] of BREAKFAST_EXPAND_DEFS) {
+    if (breakfast.length + values.length >= 65) break;
+    const signature = defItems.map(([n]) => n).sort().join("|");
+    if (names.has(name) || signatures.has(signature)) continue;
+    names.add(name);
+    signatures.add(signature);
+    values.push({
+      name,
+      source: "早餐公式",
+      mealType: "breakfast",
+      items: JSON.stringify(resolveComboItems(defItems, foods)),
+      isPreset: 1,
+    });
+  }
+  if (values.length > 0) await db.insert(schema.combos).values(values);
+  await kvSet(ctx, "breakfast_expand_v1", "1");
+}
+
+/**
+ * 一个菜就够一次性裁剪：汤/炒饭/一锅焖菜的系统套餐去掉硬拼的
+ * 主食、另配蔬菜和补的肉，只留菜本身食材（用户划掉/标买不到的
+ * 状态保留）；自建套餐不动。之后生成/收藏走 completeComboItems
+ * 的一个菜逻辑，不再拼。
+ */
+async function syncOneDishV1(ctx: Ctx): Promise<void> {
+  if (await kvGet(ctx, "one_dish_v1")) return;
+  const db = ctx.db<typeof schema>();
+  const combos = await loadCombos(ctx);
+  for (const combo of combos) {
+    if (!combo.isPreset && combo.source !== "食谱收藏") continue;
+    const def = oneDishDef(combo.name, combo.mealType);
+    if (!def) continue;
+    const dishNames = new Set(def[8].map(([n]) => n));
+    const items = combo.items.filter((i) => dishNames.has(i.name));
+    if (items.length === 0 || items.length === combo.items.length) continue;
+    await db
+      .update(schema.combos)
+      .set({ items: JSON.stringify(items) })
+      .where(eq(schema.combos.id, combo.id));
+  }
+  await kvSet(ctx, "one_dish_v1", "1");
+}
+
+/**
+ * 焖菜全归晚餐（2026-12-27 用户定）：一锅焖菜食谱定义已全改晚餐
+ * （40 道，午餐 20 道挪晚餐，食谱午 233/晚 206）；存量午餐焖菜套餐
+ * 一次性改晚餐（焖菜食谱同名套餐，或菜名带「焖」的套餐），一周/
+ * 今日午餐排了焖菜的只重抽那一顿午餐、其余不动。之后生成按餐次
+ * 从套餐库抽，午餐不会再抽到焖菜，冰箱推荐同理只推晚餐。
+ */
+async function syncBraisedDinnerV1(
+  ctx: Ctx,
+  foods: Food[],
+  settings: Settings,
+  week: Week | null,
+  today: Today | null,
+  combos: Combo[],
+): Promise<{ week: Week | null; today: Today | null }> {
+  if (await kvGet(ctx, "braised_dinner_v1")) return { week, today };
+  const braisedNames = new Set(
+    RECIPES.filter((def) => recipeCategoryOf(def) === "焖菜").map((def) => def[1]),
+  );
+  const isBraised = (name: string): boolean => braisedNames.has(name) || name.includes("焖");
+  const db = ctx.db<typeof schema>();
+  for (const combo of combos) {
+    if (combo.mealType !== "lunch" || !isBraised(combo.name)) continue;
+    await db
+      .update(schema.combos)
+      .set({ mealType: "dinner" })
+      .where(eq(schema.combos.id, combo.id));
+    combo.mealType = "dinner";
+  }
+  const redrawBraisedLunch = (meals: Meal[], avoidComboNames: Set<string>): Meal[] =>
+    meals.map((meal) => {
+      if (meal.mealType !== "lunch" || !meal.comboName || !isBraised(meal.comboName)) return meal;
+      const result = drawMeal(foods, settings, "lunch", usageFromWeek(week), [], combos, "", false, {
+        avoidComboNames,
+      });
+      return result.meal ?? meal;
+    });
+  if (week && week.days.some((d) => d.meals.some((m) => m.mealType === "lunch" && m.comboName && isBraised(m.comboName)))) {
+    const avoidComboNames = new Set(
+      week.days.flatMap((d) => d.meals.map((m) => m.comboName).filter((n): n is string => Boolean(n))),
+    );
+    week = {
+      ...week,
+      days: week.days.map((day) => buildDay(day.dayLabel, sortMeals(redrawBraisedLunch(day.meals, avoidComboNames)))),
+    };
+    await kvSet(ctx, "week", JSON.stringify(week));
+  }
+  if (today && today.meals.some((m) => m.mealType === "lunch" && m.comboName && isBraised(m.comboName))) {
+    const avoidComboNames = new Set(
+      (week?.days.flatMap((d) => d.meals) ?? today.meals)
+        .map((m) => m.comboName)
+        .filter((n): n is string => Boolean(n)),
+    );
+    today = { date: today.date, meals: sortMeals(redrawBraisedLunch(today.meals, avoidComboNames)) };
+    await kvSet(ctx, "today", JSON.stringify(today));
+  }
+  await kvSet(ctx, "braised_dinner_v1", "1");
+  return { week, today };
 }
 
 /**
@@ -2502,6 +3617,89 @@ async function upgradeThreeItems(
 }
 
 /** 套餐条目对应的库内食材：先按 id，id 失效（删后重加）再按同名找。 */
+/**
+ * 211 份量一次性修复（2026-12-27 用户截图）：存量系统套餐里成品
+ * 菜配菜曾被每样抬到 150g（青椒 80→150、蒜苗 50→150），已排的
+ * 一周/今日餐单还按热量预算放大过（蔬菜合计 890g）。系统套餐按
+ * 食谱原克数重建并封顶到 211 正常份量，已排餐单原地封顶重算
+ * 营养（不重抽、不换菜）；用户划掉/标买不到的套餐与自建套餐
+ * 不动。之后抽一顿/一周/今日生成都走 comboToMeal 的 211 封顶，
+ * 不再放大凑热量。
+ */
+async function syncPortion211V1(
+  ctx: Ctx,
+  foods: Food[],
+  settings: Settings,
+  week: Week | null,
+  today: Today | null,
+  combos: Combo[],
+): Promise<{ week: Week | null; today: Today | null; combos: Combo[] }> {
+  if (await kvGet(ctx, "portion211_v1")) return { week, today, combos };
+  const db = ctx.db<typeof schema>();
+  let combosChanged = false;
+  for (const combo of combos) {
+    if (!combo.isPreset && combo.source !== "食谱收藏") continue;
+    if (combo.items.some((i) => i.state !== "normal")) continue;
+    const def = combo.isPreset
+      ? RECIPES.find((d) => d[1] === combo.name && d[2] === combo.mealType)
+      : undefined;
+    const baseItems = def
+      ? completeComboItems(recipeComboItems(def, foods), combo.mealType, foods, def[1], true)
+      : combo.items;
+    const raw: { food: Food; grams: number }[] = [];
+    let resolvable = true;
+    for (const item of baseItems) {
+      const food = resolveComboFood(item, foods);
+      if (!food) {
+        resolvable = false;
+        break;
+      }
+      raw.push({ food, grams: item.grams });
+    }
+    if (!resolvable) continue;
+    const grams = normalizePortionGrams(raw, settings, combo.mealType, false);
+    const items = baseItems.map((item, i) => {
+      const food = raw[i]?.food;
+      return food ? { ...itemFromFood(food, grams[i] ?? item.grams), state: item.state } : item;
+    });
+    if (comboItemSignature(items) === comboItemSignature(combo.items)) continue;
+    await db
+      .update(schema.combos)
+      .set({ items: JSON.stringify(items) })
+      .where(eq(schema.combos.id, combo.id));
+    combosChanged = true;
+  }
+  const fixMeal = (meal: Meal): Meal => {
+    const raw: { food: Food; grams: number }[] = [];
+    for (const item of meal.items) {
+      const food = foods.find((f) => f.id === item.foodId) ?? foods.find((f) => f.name === item.name);
+      if (!food) return meal;
+      raw.push({ food, grams: item.grams });
+    }
+    const items = mealItemsFromPortions(raw, settings, meal.mealType, false);
+    return { mealType: meal.mealType, comboName: meal.comboName, items, ...totalsOf(items) };
+  };
+  let nextWeek = week;
+  if (week) {
+    nextWeek = {
+      ...week,
+      days: week.days.map((day) => buildDay(day.dayLabel, sortMeals(day.meals.map(fixMeal)))),
+    };
+    await kvSet(ctx, "week", JSON.stringify(nextWeek));
+  }
+  let nextToday = today;
+  if (today && today.meals.length > 0) {
+    nextToday = { ...today, meals: sortMeals(today.meals.map(fixMeal)) };
+    await kvSet(ctx, "today", JSON.stringify(nextToday));
+  }
+  await kvSet(ctx, "portion211_v1", "1");
+  return {
+    week: nextWeek,
+    today: nextToday,
+    combos: combosChanged ? await loadCombos(ctx) : combos,
+  };
+}
+
 function resolveComboFood(item: ComboItem, foods: Food[]): Food | undefined {
   return (
     (item.foodId !== null ? foods.find((f) => f.id === item.foodId) : undefined) ??
@@ -2525,7 +3723,139 @@ function comboUnavailableReason(combo: Combo, foods: Food[]): string | null {
   return problems.length > 0 ? problems.join("、") : null;
 }
 
-/** Scale a combo's active items to the meal budget (统一标准).
+/**
+ * 211 正常份量（2026-12-27 用户截图核实）：抽一顿标题只显示三种
+ * 菜名（主食+成品菜+另配蔬菜），明细食材克数按 211 正常份量，
+ * 不能放大凑热量。此前套餐按热量预算缩放，每样蔬菜上限 250g，
+ * 四样蔬菜合计 890g、鸡腿 180g 硬凑 640kcal。现在：蔬菜总量
+ * 午餐 ≤250g/晚餐 ≤200g（成品菜配菜与另配蔬菜合计，按原比例
+ * 分摊）、瓜果 ≤150g、肉鱼虾总量午餐 ≤150g/晚餐 ≤110g、主食
+ * 饭面午餐 ≤150g（低碳 ≤110g）/晚餐 ≤120g、薯芋玉米 ≤200/150g。
+ * 热量不够预算时只在上述正常份量上限内把主食/肉补到上限，
+ * 仍不够就如实低于预算，不再放大任何一样。
+ */
+function stapleCapGrams(name: string, mealType: MealType, settings: Settings): number {
+  if (name.includes("燕麦片")) return 40;
+  if (name.includes("全麦面包") || name.includes("馒头")) return 80;
+  if (name.includes("粥")) return 250;
+  if (name.includes("粉丝")) return 50;
+  if (name.includes("饺子皮")) return 90;
+  if (name.includes("魔芋")) return 200;
+  if (/土豆|山药|玉米|红薯|紫薯|南瓜|芋头|莲藕/.test(name)) {
+    return mealType === "dinner" ? 150 : 200;
+  }
+  if (mealType === "dinner") return 120;
+  if (mealType === "lunch") return settings.preference === "lowCarb" ? 110 : 150;
+  return 150;
+}
+
+function normalizePortionGrams(
+  raw: { food: Food; grams: number }[],
+  settings: Settings,
+  mealType: MealType,
+  // 新抽/新加入的餐单可在 211 上限内补主食/肉；修复存量餐单只封顶。
+  fillToCap: boolean,
+): number[] {
+  const grams = raw.map((r) => r.grams);
+  const capGroup = (match: (r: { food: Food }) => boolean, cap: number) => {
+    const idx = raw.map((r, i) => (match(r) ? i : -1)).filter((i) => i >= 0);
+    const total = idx.reduce((a, i) => a + (grams[i] ?? 0), 0);
+    if (total > cap && total > 0) {
+      for (const i of idx) grams[i] = Math.max(10, ((grams[i] ?? 0) * cap) / total);
+    }
+  };
+  capGroup(
+    (r) => r.food.category === "蔬菜" && !isFruit(r.food.name),
+    mealType === "lunch" ? 250 : 200,
+  );
+  capGroup((r) => isFruit(r.food.name), 150);
+  capGroup(
+    (r) => isMeatProtein(r.food.name),
+    mealType === "dinner" ? 110 : mealType === "snack" ? 100 : 150,
+  );
+  raw.forEach((r, i) => {
+    if (r.food.category === "主食") {
+      grams[i] = Math.min(grams[i] ?? 0, stapleCapGrams(r.food.name, mealType, settings));
+    } else if (r.food.name.includes("鸡蛋") || r.food.name.includes("鹌鹑蛋")) {
+      grams[i] = Math.min(grams[i] ?? 0, 100);
+    } else if (r.food.name.includes("豆腐")) {
+      grams[i] = Math.min(grams[i] ?? 0, 200);
+    } else if (r.food.category === "坚果") {
+      grams[i] = Math.min(grams[i] ?? 0, 25);
+    }
+  });
+  if (fillToCap && (mealType === "lunch" || mealType === "dinner")) {
+    const target = mealBudget(settings, mealType);
+    const kcalNow = () =>
+      raw.reduce((a, r, i) => a + (r.food.grams > 0 ? (r.food.kcal / r.food.grams) * (grams[i] ?? 0) : 0), 0);
+    const fillGroup = (
+      match: (r: { food: Food }) => boolean,
+      capOf: (r: { food: Food }) => number,
+      groupCap?: number,
+    ) => {
+      if (kcalNow() >= target) return;
+      const idx = raw.map((r, i) => (match(r) ? i : -1)).filter((i) => i >= 0);
+      const total = idx.reduce((a, i) => a + (grams[i] ?? 0), 0);
+      const capTotal = Math.min(
+        groupCap ?? Number.POSITIVE_INFINITY,
+        idx.reduce((a, i) => a + capOf(raw[i] as { food: Food }), 0),
+      );
+      if (total <= 0 || total >= capTotal) return;
+      const ratio = capTotal / total;
+      for (const i of idx) {
+        const r = raw[i] as { food: Food };
+        grams[i] = Math.min(capOf(r), (grams[i] ?? 0) * ratio);
+      }
+    };
+    const fillStaple = () =>
+      fillGroup(
+        (r) => r.food.category === "主食" && !/粥|燕麦|面包|馒头|粉丝|饺子皮|魔芋/.test(r.food.name),
+        (r) => stapleCapGrams(r.food.name, mealType, settings),
+      );
+    const fillMeat = () =>
+      fillGroup(
+        (r) => isMeatProtein(r.food.name),
+        () => (mealType === "dinner" ? 110 : 150),
+        mealType === "dinner" ? 110 : 150,
+      );
+    // 高蛋白先补肉，其余先补主食；都只补到 211 上限为止。
+    if (settings.preference === "highProtein") {
+      fillMeat();
+      fillStaple();
+    } else {
+      fillStaple();
+      fillMeat();
+    }
+  }
+  return grams.map((g) => Math.max(5, Math.round(g / 5) * 5));
+}
+
+function mealItemsFromPortions(
+  raw: { food: Food; grams: number }[],
+  settings: Settings,
+  mealType: MealType,
+  fillToCap: boolean,
+): MealItem[] {
+  const grams = normalizePortionGrams(raw, settings, mealType, fillToCap);
+  return raw.map((r, i) => {
+    const g = grams[i] ?? r.grams;
+    const ratio = r.food.grams > 0 ? g / r.food.grams : 1;
+    return {
+      foodId: r.food.id,
+      name: r.food.name,
+      category: r.food.category,
+      emoji: r.food.emoji,
+      grams: g,
+      kcal: Math.round(r.food.kcal * ratio),
+      protein: round1(r.food.protein * ratio),
+      carbs: round1(r.food.carbs * ratio),
+      fat: round1(r.food.fat * ratio),
+      fiber: round1(r.food.fiber * ratio),
+    };
+  });
+}
+
+/** 套餐转一顿餐单：211 正常份量，不放大凑热量（见上）。
  *  任一在用食材不存在或未启用时整套不可用，直接返回 null（见
  *  comboUnavailableReason），不再用套餐里的营养快照凑数生成。 */
 function comboToMeal(combo: Combo, foods: Food[], settings: Settings): Meal | null {
@@ -2533,68 +3863,23 @@ function comboToMeal(combo: Combo, foods: Food[], settings: Settings): Meal | nu
   const active = combo.items.filter((i) => i.state === "normal");
   // 一顿可以是单个食材（加餐苹果/鸡蛋等），也可以是几样拼的。
   if (active.length < 1) return null;
-  const target = mealBudget(settings, combo.mealType);
-  const baseKcal = active.reduce((a, i) => a + i.kcal, 0);
-  if (baseKcal <= 0) return null;
-  // Scale the whole set toward the budget inside realistic portion ranges,
-  // same rules as a mixed draw, instead of one uniform multiplier.
-  const scaled = scaleGrams(
-    active.map((i, idx) => ({
-      name: i.name,
-      category: i.category,
-      baseGrams: i.grams,
-      kcal: i.kcal,
-      protein: i.protein,
-      // 用户自建多于 3 样的套餐手动加入时，末样蛋白按小份缩放。
-      side:
-        active.length > 3 &&
-        (combo.mealType === "lunch" || combo.mealType === "dinner") &&
-        idx === active.length - 1 &&
-        i.category === "蛋白质",
-    })),
-    target,
-    settings,
-    combo.mealType,
-    true,
-  );
-  const items: MealItem[] = [];
-  active.forEach((item, idx) => {
-    // 上面已保证每个在用食材都存在且启用，这里必然找得到。
+  const raw: { food: Food; grams: number }[] = [];
+  for (const item of active) {
     const food = resolveComboFood(item, foods);
-    if (!food) return;
-    const grams = scaled[idx] ?? item.grams;
-    const ratio = grams / food.grams;
-    items.push({
-      foodId: food.id,
-      name: food.name,
-      category: food.category,
-      emoji: food.emoji,
-      grams,
-      kcal: Math.round(food.kcal * ratio),
-      protein: round1(food.protein * ratio),
-      carbs: round1(food.carbs * ratio),
-      fat: round1(food.fat * ratio),
-      fiber: round1(food.fiber * ratio),
-    });
-  });
-  return { mealType: combo.mealType, items, ...totalsOf(items) };
+    if (!food) return null;
+    raw.push({ food, grams: item.grams });
+  }
+  const items = mealItemsFromPortions(raw, settings, combo.mealType, true);
+  return { mealType: combo.mealType, comboName: combo.name, items, ...totalsOf(items) };
 }
 
 function comboEligible(combo: Combo, foods: Food[], settings: Settings, usage: Map<number, number>): boolean {
   const active = combo.items.filter((i) => i.state === "normal");
-  if (active.length < (combo.mealType === "snack" ? 1 : 2)) return false;
-  // 硬规则：任一在用食材不存在或未启用，整套不推荐/不生成。
+  // 硬规则一：固定公式完整一顿——碳水+蛋白成品菜+另配蔬菜，
+  // 午晚餐含肉鱼虾、加餐选 1 种，缺样整套不推荐/不生成。
+  if (!comboStructureOk(combo.items, combo.mealType, combo.name)) return false;
+  // 硬规则二：任一在用食材不存在或未启用，整套不推荐/不生成。
   if (comboUnavailableReason(combo, foods) !== null) return false;
-  // 避坑校验：整套推荐须是完整一餐——午晚有主食（低碳偏好除外）且只一份
-  // （土豆/玉米/南瓜算主食，不与米饭叠）、有蔬菜有蛋白、豆不叠豆、
-  // 无酱料/即食/代餐/蛋白粉。手动点「加入今日」不受此限，用户说了算。
-  if (combo.mealType === "lunch" || combo.mealType === "dinner") {
-    const staples = active.filter((i) => i.category === "主食").length;
-    if (staples > 1) return false;
-    if (staples === 0 && settings.preference !== "lowCarb") return false;
-    if (!active.some((i) => i.category === "蔬菜" && !isFruit(i.name))) return false;
-    if (!active.some((i) => i.category === "蛋白质" || i.protein >= 5)) return false;
-  }
   // 豆不叠豆；豆浆是饮品位，与豆干/豆腐同餐（如馒头豆干豆浆）不算叠。
   if (active.filter((i) => isBeanish(i.name) && !i.name.includes("豆浆")).length > 1) return false;
   if (active.some((i) => isSauce(i.name) || isInstantSubstitute(i.name))) return false;
@@ -2627,10 +3912,10 @@ function isRealDate(value: string): boolean {
 /**
  * Ensure seeded library + a first week plan + today's meals exist.
  *
- * 食材库定版固定（2026-12-27 用户定）：四区 155 种为最终版。除全新安装
+ * 食材库定版固定（2026-12-27 用户定）：四区 165 种为最终版。除全新安装
  * 首次种子、用户手动点「恢复默认食物库」、营养数据核查的一次性修正
  * （applyNutritionAuditV1，只改未被用户动过的旧默认数值）、以及小红书
- * 两批 18 篇缺食材的一次性补齐（applyXhsFoodsV1/V2，只补没有同名的）外，
+ * 三批缺食材的一次性补齐（applyXhsFoodsV1/V2/V3，只补没有同名的）外，
  * 服务端不再自动增删、改名或迁移食材——用户手动添加的保留、手动
  * 删除的（包括默认食材）不会被塞回来，启用状态与三态偏好也不被改动。
  */
@@ -2641,7 +3926,7 @@ async function ensureState(
 ): Promise<{ foods: Food[]; settings: Settings; week: Week | null; today: Today | null; missing: string | null; combos: Combo[] }> {
   const seeded = await kvGet(ctx, "seeded");
   if (!seeded) {
-    // 只在食材表为空时种入定版 155 种；表里已有食材（用户数据）绝不叠加。
+    // 只在食材表为空时种入定版 165 种；表里已有食材（用户数据）绝不叠加。
     const existing = await loadFoods(ctx);
     if (existing.length === 0) await seedDefaults(ctx);
     await kvSet(ctx, "seeded", "1");
@@ -2649,11 +3934,18 @@ async function ensureState(
   await applyNutritionAuditV1(ctx);
   await applyXhsFoodsV1(ctx);
   await applyXhsFoodsV2(ctx);
+  await applyXhsFoodsV3(ctx);
   const foods = await loadFoods(ctx);
   await seedPresetCombos(ctx, foods);
   await syncDefaultCombos60(ctx, foods);
   await syncRecipeCombosV1(ctx, foods);
   await syncRecipeCombosV2(ctx, foods);
+  await syncCombosFormulaV3(ctx, foods);
+  await syncBreakfastFruitV1(ctx, foods);
+  await syncAllRecipeCombosV1(ctx, foods);
+  await syncAllRecipeCombosV2(ctx, foods);
+  await syncBreakfastExpandV1(ctx, foods);
+  await syncOneDishV1(ctx);
   let combos = await loadCombos(ctx);
   const settings = await loadSettings(ctx);
   let week = await loadWeek(ctx);
@@ -2677,12 +3969,48 @@ async function ensureState(
       today = { date: clientDate, meals: [] };
     }
   }
+  // 联动套餐库（一次性）：旧一周计划是食材拼凑的（无套餐名），
+  // 整周从全拼套餐重抽；今日同理换成新一周的今天。之后一周/今日/
+  // 抽一顿生成都走 drawMeal 的套餐库抽取。
+  if (!(await kvGet(ctx, "combo_link_v2"))) {
+    const weekNeedsRelink = week?.days.some((d) =>
+      d.meals.some((m) => {
+        if (!m.comboName) return true;
+        const def = oneDishDef(m.comboName, m.mealType);
+        if (!def) return false;
+        const dishNames = new Set(def[8].map(([n]) => n));
+        return m.items.some((i) => !dishNames.has(i.name));
+      }),
+    );
+    if (week && weekNeedsRelink) {
+      const generated = generateWeek(foods, settings, combos);
+      if (generated.week) {
+        week = generated.week;
+        await kvSet(ctx, "week", JSON.stringify(week));
+        const dayMeals = week.days[weekdayIndex]?.meals ?? [];
+        if (today && dayMeals.length > 0 && today.meals.some((m) => !m.comboName)) {
+          today = { date: today.date, meals: dayMeals };
+          await kvSet(ctx, "today", JSON.stringify(today));
+        }
+      }
+    }
+    await kvSet(ctx, "combo_link_v2", "1");
+  }
+  // 焖菜全归晚餐（一次性）：午餐焖菜套餐改晚餐，一周/今日午餐
+  // 排了焖菜的只重抽那一顿。
+  const braised = await syncBraisedDinnerV1(ctx, foods, settings, week, today, combos);
+  week = braised.week;
+  today = braised.today;
   // 每餐 3 样升级（一次性）：预置套餐与已存计划原地裁剪缩放，之后
   // 新抽的餐单由 drawMeal 的 3 样结构直接生成。
   const upgraded = await upgradeThreeItems(ctx, foods, settings, week, today, combos);
   week = upgraded.week;
   today = upgraded.today;
   combos = upgraded.combos;
+  const portioned = await syncPortion211V1(ctx, foods, settings, week, today, combos);
+  week = portioned.week;
+  today = portioned.today;
+  combos = portioned.combos;
   return { foods, settings, week, today, missing, combos };
 }
 
@@ -3323,8 +4651,10 @@ export const Actions = {
       if (combo.items.some((i) => i.foodId === food.id)) {
         return { ok: false, message: `「${combo.name}」里已经有${food.name}了` };
       }
-      if (combo.items.length >= 12) {
-        return { ok: false, message: `「${combo.name}」已经排满了` };
+      const activeCount = combo.items.filter((i) => i.state === "normal").length;
+      const cap = combo.mealType === "snack" ? 2 : 3;
+      if (activeCount >= cap) {
+        return { ok: false, message: `「${combo.name}」已经是完整${cap}样了，先划掉或替换一样再加` };
       }
       const items = [...combo.items, itemFromFood(food, food.grams)];
       const db = ctx.db<typeof schema>();
@@ -3484,7 +4814,7 @@ export const Actions = {
   }),
 
   applyCombo: defineAction({
-    description: "Scales a whole combo to the user's meal calorie budget and puts it into today or a chosen week day.",
+    description: "Puts a whole combo into today or a chosen week day at normal 211 portions (grams capped, never inflated to hit the calorie budget).",
     request: z.object({
       id: z.number().int(),
       target: z.enum(["today", "week"]),
@@ -3502,6 +4832,14 @@ export const Actions = {
         return {
           ok: false,
           missing: `这套暂不可用：${unavailable}。先在食材库启用，或把这样食材替换/划掉。`,
+          kcal: 0,
+        };
+      }
+      const missingSlots = comboMissingSlots(combo.items, combo.mealType, combo.name);
+      if (missingSlots.length > 0) {
+        return {
+          ok: false,
+          missing: `这套还缺${missingSlots.join("、")}，按固定公式补齐碳水+肉鱼虾成品菜+蔬菜再加入。`,
           kcal: 0,
         };
       }
@@ -3531,7 +4869,7 @@ export const Actions = {
   }),
 
   applyRecipe: defineAction({
-    description: "Puts a recipe dish plus its staple into today or a chosen week day, scaled to the meal calorie budget; blocked when any ingredient is missing or disabled.",
+    description: "Puts a recipe dish plus its staple into today or a chosen week day at normal 211 portions; blocked when any ingredient is missing or disabled.",
     request: z.object({
       recipeId: z.string().min(1).max(20),
       target: z.enum(["today", "week"]),
@@ -3544,7 +4882,8 @@ export const Actions = {
       const def = RECIPES.find((d) => d[0] === args.recipeId);
       if (!def) return { ok: false, missing: "这道食谱不存在了。", kcal: 0 };
       const state = await ensureState(ctx, args.date, args.weekdayIndex);
-      const items = recipeComboItems(def, state.foods);
+      // 成品菜算蛋白一道菜不拆，另配主食和蔬菜；无肉的菜补一份肉鱼虾。
+      const items = completeComboItems(recipeComboItems(def, state.foods), def[2], state.foods, def[1], true);
       const unavailable = recipeUnavailableReason(items, state.foods);
       if (unavailable !== null) {
         return { ok: false, missing: `这道暂不推荐：${unavailable}。先在食材库启用再加入。`, kcal: 0 };
@@ -3586,15 +4925,14 @@ export const Actions = {
       const def = RECIPES.find((d) => d[0] === args.recipeId);
       if (!def) return { ok: false, exists: false, message: "这道食谱不存在了" };
       const foods = await loadFoods(ctx);
-      const items = recipeComboItems(def, foods);
+      const items = completeComboItems(recipeComboItems(def, foods), def[2], foods, def[1], true);
       const unavailable = recipeUnavailableReason(items, foods);
       if (unavailable !== null) {
         return { ok: false, exists: false, message: `这道暂不推荐：${unavailable}，先在食材库启用` };
       }
       const combos = await loadCombos(ctx);
-      const existing = combos.find(
-        (c) => c.name === def[1] && c.mealType === def[2] && c.source === "食谱收藏",
-      );
+      // 439 道食谱已全部拼成套餐在我的套餐里，同名同餐次即已在，不重复收藏。
+      const existing = combos.find((c) => c.name === def[1] && c.mealType === def[2]);
       if (existing) return { ok: true, exists: true, message: `「${def[1]}」已在我的套餐里` };
       const db = ctx.db<typeof schema>();
       await db.insert(schema.combos).values({

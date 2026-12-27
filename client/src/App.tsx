@@ -5,6 +5,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { RECIPE_IMAGES } from "./recipeImages";
+import { COMBO_IMAGES } from "./comboImages";
 import { foodGlyph } from "./foodIcons";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -306,13 +307,17 @@ function stapleVariants(name: string): string[] {
   if (short.includes("馒头")) variants.push("馒头");
   if (short.includes("面包")) variants.push("面包");
   if (short.startsWith("全麦")) variants.push("全麦");
+  if (short === "土豆") variants.push("土豆泥");
+  if (short === "莲藕") variants.push("藕片", "藕丁");
   return [...new Set(variants)].filter((v) => v.length >= 2).sort((a, b) => b.length - a.length);
 }
 
 /** 菜名里已经带了主食（如「红薯蒸蛋配豆浆」配红薯）时把主食去掉，避免「+ 红薯」重复；
- * 三明治/拌面这类主食形态词也去掉，菜名只留菜本身。 */
+ * 三明治/拌面/炒饭这类主食形态词也去掉，菜名只留菜本身（生菜牛肉蛋炒饭→生菜牛肉蛋，
+ * 木耳炒山药→木耳，不留半截「炒」）。 */
 function dishNameWithoutStaple(name: string, stapleName: string | null): string {
-  let dish = name.trim();
+  const original = name.trim();
+  let dish = original.replace(/[炒拌烩焖盖]饭$/, "");
   if (stapleName) {
     for (const variant of stapleVariants(stapleName)) dish = dish.split(variant).join("");
     if (stapleName.includes("面包")) dish = dish.split("三明治").join("");
@@ -320,7 +325,9 @@ function dishNameWithoutStaple(name: string, stapleName: string | null): string 
     if (stapleName.includes("粥")) dish = dish.split("粥").join("");
     if (stapleName.includes("饭")) dish = dish.split("饭").join("");
   }
-  return dish.replace(/^[配和与、·\s]+/, "").replace(/[配拌和与、·\s]+$/, "").trim();
+  dish = dish.replace(/^[配和与、·\s]+/, "").replace(/[配拌和与、·\s]+$/, "").trim();
+  if (!/[炒拌]$/.test(original) && /[炒拌]$/.test(dish) && dish.length > 2) dish = dish.slice(0, -1);
+  return dish;
 }
 
 /** 对不上食谱/套餐的混搭餐：按实际食材拼成品菜名（蔬菜在前、蛋白在后，
@@ -396,8 +403,27 @@ function mealDishLabel(meal: Meal, recipes: Recipe[] = [], combos: Combo[] = [])
 }
 
 function mealDishText(meal: Meal, recipes: Recipe[] = [], combos: Combo[] = []): string {
+  if (meal.comboName) return mealPairingText(meal, combos, recipes);
   const label = mealDishLabel(meal, recipes, combos);
   return label.staple ? `${label.dish} + ${label.staple}` : label.dish;
+}
+
+/**
+ * 餐单显示名：从套餐库抽/加入的餐单（带 comboName）按套餐显示
+ * 三种菜名（碳水 + 肉蛋白成品菜 + 做法蔬菜，早餐瓜果）；
+ * 旧餐单/手动拼的没有套餐名，退回食材名拼。
+ */
+function mealPairingText(
+  meal: { mealType: string; comboName?: string; items: { name: string }[] },
+  combos: Combo[] = [],
+  recipes: Recipe[] = [],
+): string {
+  if (meal.comboName) {
+    const combo = combos.find((c) => c.name === meal.comboName && c.mealType === meal.mealType);
+    if (combo) return comboPairingLabel(combo, recipes);
+    return meal.comboName;
+  }
+  return meal.items.map((i) => i.name).join(" · ");
 }
 
 function todayInfo(): { date: string; weekdayIndex: number; label: string } {
@@ -1819,6 +1845,8 @@ function Sheet({
 /** One meal row inside a grouped card; tap expands the item detail. */
 function MealRow({
   meal,
+  combos = [],
+  recipes = [],
   onSwap,
   swapping,
   swapLabel,
@@ -1827,6 +1855,8 @@ function MealRow({
   swapDisabled = false,
 }: {
   meal: Meal;
+  combos?: Combo[];
+  recipes?: Recipe[];
   onSwap?: () => void;
   swapping?: boolean;
   swapDisabled?: boolean;
@@ -1836,9 +1866,11 @@ function MealRow({
 }) {
   const [open, setOpen] = useState(false);
   const type = meal.mealType as MealType;
-  // 整餐全部食材都摆出来（每餐三样）。
-  const mainNames = meal.items.map((i) => i.name).join(" · ");
-  const subParts = [`共${meal.items.length}样`, `蛋白${Math.round(meal.protein)}g`];
+  // 从套餐库抽的餐单显示三种菜名；旧餐单退回食材名。
+  const mainNames = mealPairingText(meal, combos, recipes);
+  const subParts = meal.comboName
+    ? [`蛋白${Math.round(meal.protein)}g`]
+    : [`共${meal.items.length}样`, `蛋白${Math.round(meal.protein)}g`];
   return (
     <div className={last ? "" : "hairline-b"}>
       <div className={`flex items-center gap-[8px] px-[16px] ${compact ? "py-[6px]" : "py-[11px]"}`}>
@@ -1905,6 +1937,8 @@ function MealRow({
  */
 function TodayMealRow({
   meal,
+  combos = [],
+  recipes = [],
   fiber,
   proteinTarget,
   onSwap,
@@ -1913,6 +1947,8 @@ function TodayMealRow({
   swapDisabled = false,
 }: {
   meal: Meal;
+  combos?: Combo[];
+  recipes?: Recipe[];
   fiber: number;
   proteinTarget: number;
   onSwap?: () => void;
@@ -1927,7 +1963,7 @@ function TodayMealRow({
   const reached = protein >= proteinTarget;
   return (
     <div className="group-card">
-      <div className="px-[17px] py-[13px] [@media(max-height:820px)]:py-[4px]">
+      <div className="px-[17px] py-[10px] [@media(max-height:820px)]:py-[3px]">
         <div className="flex items-start gap-[10px]">
           <button
             type="button"
@@ -1945,7 +1981,10 @@ function TodayMealRow({
             <span className="ml-[3px] text-[11px] leading-none" style={{ color: "var(--dim)" }}>kcal</span>
           </span>
         </div>
-        <div className="mt-[9px] flex flex-wrap gap-[6px] [@media(max-height:820px)]:mt-[4px] [@media(max-height:820px)]:gap-[4px]">
+        {meal.comboName && (
+          <p className="mt-[4px] text-[14px] font-semibold leading-[1.3]">{mealPairingText(meal, combos, recipes)}</p>
+        )}
+        <div className="mt-[6px] flex flex-wrap gap-[6px] [@media(max-height:820px)]:mt-[3px] [@media(max-height:820px)]:gap-[4px]">
           {meal.items.map((item, idx) => (
             <span
               key={`${item.foodId}-${item.name}-${idx}`}
@@ -1956,7 +1995,7 @@ function TodayMealRow({
             </span>
           ))}
         </div>
-        <div className="mt-[10px] flex items-center gap-[7px] [@media(max-height:820px)]:mt-[4px]">
+        <div className="mt-[6px] flex items-center gap-[7px] [@media(max-height:820px)]:mt-[3px]">
           <span
             aria-hidden
             className="h-[7px] w-[7px] shrink-0 rounded-full"
@@ -3008,19 +3047,12 @@ export function App() {
   const foods = state.data?.foods ?? [];
   const runDraw = async (mealType: MealType, lockedIds: number[]) => {
     setRolling(true);
-    const pool = foods.filter(
-      (f) =>
-        f.enabled &&
-        f.preference !== "dislike" &&
-        f.preference !== "unavailable" &&
-        !(state.data?.settings.excludeTags ?? []).some((t) => f.tags.includes(t)) &&
-        f.meals.includes(mealType),
-    );
+    const pool = (state.data?.combos ?? []).filter((c) => c.mealType === mealType);
     const timer = window.setInterval(() => {
       setRollNames(
         Array.from({ length: 3 }, () => {
-          const f = pool[Math.floor(Math.random() * pool.length)];
-          return f ? f.name : "…";
+          const c = pool[Math.floor(Math.random() * pool.length)];
+          return c ? mealPairingText({ mealType, comboName: c.name, items: [] }, state.data?.combos ?? [], state.data?.recipes ?? []) : "…";
         }),
       );
     }, 90);
@@ -3420,8 +3452,9 @@ export function App() {
       ? recipes.find((r) => r.id === recipeDetailId) ??
         (recipeDetailCombo ? syntheticRecipe(recipeDetailCombo, foods) : null)
       : null;
+  // 439 道食谱已全部拼成套餐，同名同餐次套餐即这道菜的套餐。
   const recipeInCombos = (recipe: Recipe) =>
-    combos.some((c) => c.name === recipe.name && c.mealType === recipe.mealType && c.source === "食谱收藏");
+    combos.some((c) => c.name === recipe.name && c.mealType === recipe.mealType);
 
   const updateComboItems = (combo: Combo, items: ComboItem[]) =>
     updateComboItemsMutation.mutate({ id: combo.id, name: combo.name, source: combo.source, mealType: combo.mealType as MealType, items });
@@ -3811,6 +3844,8 @@ export function App() {
                     <TodayMealRow
                       key={meal.mealType}
                       meal={meal}
+                      combos={combos}
+                      recipes={recipes}
                       fiber={mealTotals([meal], foods).fiber}
                       proteinTarget={mealProteinTarget(meal.mealType as MealType)}
                       swapLabel={`换一换${selectedTitle}${MEAL_LABEL[meal.mealType as MealType]}`}
@@ -3925,7 +3960,7 @@ export function App() {
                     const dateNum = Number(addDaysKey(addDaysKey(info.date, -info.weekdayIndex), dayIndex).slice(8, 10));
                     const mealLabels = day.meals.map((meal) => ({
                       meal,
-                      name: mealMainProteinName(meal),
+                      name: meal.comboName ?? mealMainProteinName(meal),
                     }));
                     const daySummary = mealLabels
                       .map(({ meal, name }) => `${MEAL_LABEL[meal.mealType as MealType]}${name}`)
@@ -3943,7 +3978,7 @@ export function App() {
                           <span className="relative shrink-0">
                             <span
                               aria-hidden
-                              className="flex h-[46px] w-[46px] flex-col items-center justify-center rounded-full"
+                              className="flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full"
                               style={{
                                 background: "#ffffff",
                                 color: "var(--ink)",
@@ -3965,13 +4000,13 @@ export function App() {
                               />
                             )}
                           </span>
-                          <span className="flex min-w-0 flex-1 items-baseline gap-x-[8px] overflow-hidden whitespace-nowrap">
+                          <span className="flex min-w-0 flex-1 items-start gap-x-[5px] overflow-hidden">
                             {mealLabels.map(({ meal, name }) => (
                               <span key={meal.mealType} className="flex min-w-0 items-baseline gap-[4px]">
                                 <span className="shrink-0 text-[11.5px]" style={{ color: "var(--dim)" }}>
                                   {MEAL_SHORT[meal.mealType as MealType]}
                                 </span>
-                                <span className="min-w-0 truncate text-[13.5px] font-semibold leading-[1.35]">
+                                <span className="min-w-0 text-[12px] font-semibold leading-[1.3] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden break-all">
                                   {name}
                                 </span>
                               </span>
@@ -3997,6 +4032,8 @@ export function App() {
                                 compact
                                 key={meal.mealType}
                                 meal={meal}
+                                combos={combos}
+                                recipes={recipes}
                                 last={i === day.meals.length - 1}
                                 swapLabel={`换一换${day.dayLabel}${MEAL_LABEL[meal.mealType as MealType]}`}
                                 swapping={swapWeekMeal.isPending && swapWeekMeal.variables?.dayIndex === dayIndex && swapWeekMeal.variables?.mealType === meal.mealType}
@@ -4131,7 +4168,7 @@ export function App() {
                 libView === "recipes"
                   ? "午餐 · 晚餐食材搭配 · 成品菜实拍图，买菜自动拆食材"
                   : libView === "combos"
-                    ? `按早餐 · 午餐 · 晚餐 · 加餐分，一套 = 成品菜 + 主食`
+                    ? "一顿吃什么，一眼看清"
                     : libView === "fridge"
                       ? "说一句就行，我来推荐能做的菜"
                       : `${foods.length} 种 · 已启用 ${enabledCount}`
@@ -4159,9 +4196,16 @@ export function App() {
               <FridgeView
                 foods={foods}
                 recipes={recipes}
+                combos={combos}
                 fridgeNames={fridgeNames}
                 onChange={changeFridge}
                 onOpen={(recipe) => setRecipeDetailId(recipe.id)}
+                onOpenCombo={(combo) => {
+                  const recipe = recipeForCombo(recipes, combo);
+                  setRecipeDetailId(recipe ? recipe.id : `combo-${combo.id}`);
+                }}
+                onApplyCombo={(id) => applyCombo.mutate({ id, target: "today" })}
+                applyBusy={applyCombo.isPending}
               />
             ) : libView === "combos" ? (
               <ComboList
@@ -4422,6 +4466,9 @@ export function App() {
                       </span>
                     </span>
                   </div>
+                  {drawn.comboName && (
+                    <p className="mt-2 text-[15px] font-semibold leading-[1.4]">{mealPairingText(drawn, combos, recipes)}</p>
+                  )}
                   <ul className="mt-3">
                     {drawn.items.map((item, i) => {
                       const isLocked = locked.has(item.foodId);
@@ -4473,7 +4520,7 @@ export function App() {
                   <MealDrawIcon type={drawType} size={76} />
                   <p className="text-[16px] font-semibold">抽一顿{MEAL_LABEL[drawType]}</p>
                   <p className="max-w-[240px] text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
-                    从你启用的食物里组合主食、蛋白和蔬菜，热量贴合目标
+                    从套餐库里抽一整套：碳水 + 肉蛋白成品菜 + 蔬菜，早餐瓜果，热量贴合目标
                   </p>
                 </div>
               )}
@@ -5202,7 +5249,7 @@ const NUTRITION_SOURCES: { label: string; url: string }[] = [
 ];
 
 const NUTRITION_RULES: [string, string][] = [
-  ["餐盘结构", "每餐固定3样：午晚主食1 + 蛋白1 + 蔬菜1；早餐主食 + 蛋白/奶 + 果蔬1；加餐1–2样，可单食材"],
+  ["餐盘结构", "固定公式：优质碳水 + 优质蛋白 + 膳食纤维，211（蔬菜:肉:主食=2:1:1）。早餐蛋白15–25g+低GI碳水1份+蔬果100–200g；午餐蛋白1掌心+低GI碳水1拳头+蔬菜2拳头；晚餐易消化蛋白50–100g+少量低纤维碳水+高水分蔬菜200g；加餐选1种。成品菜算蛋白一道菜不拆，另配主食和蔬菜；午晚餐蛋白以肉鱼虾为主，鸡蛋豆腐不能单独当一餐蛋白"],
   ["能量分配", "默认1600kcal按3:4:3（480/640/480），按目标等比缩放主食与蛋白，不砍蔬菜"],
   ["宏量校验", "蛋白20–30%、脂肪20–30%、碳水40–55%、纤维≥25g/天；蛋白下限不足加瘦蛋白/豆奶，不用坚果凑"],
   ["多样性", "每餐3样一天9种、一周≥25种，同食物≤2次（余量优先放宽到3次），蛋白来源≥5类、深色蔬菜≥一半、鱼每周2次"],
@@ -5210,7 +5257,7 @@ const NUTRITION_RULES: [string, string][] = [
   ["饱腹感", "低能量密度优先（蔬菜/水果/薯类/豆类/低脂蛋白），坚果10–20g、油25–30g小份，不用来凑热量"],
   ["微量互补", "维C果蔬 + 植物铁（菠菜/豆类）助吸收、胡萝卜素配少量油脂、奶/豆干/油菜补钙、鱼补EPA/DHA与维D"],
   ["约束兜底", "忌口/不爱吃/买不到硬排除、爱吃加权，豆不叠豆、凉拌至多1样、毛豆不作唯一主蛋白，凑不齐明确提示缺类"],
-  ["三库定版", "食材库155种、食谱库278道减脂成品菜（只午餐/晚餐食材搭配，汤类都在晚餐；含按小红书两批18篇主题与道数去重补入的248道，含水油焖菜30道）、套餐库60套，定版固定。套餐 = 成品菜 + 主食，食谱只给菜名、食材搭配与营养，不带做法；任一食材不在库或未启用，整道/整套不推荐"],
+  ["三库定版", "食材库165种、食谱库439道减脂成品菜（只午餐/晚餐食材搭配，汤类、焖菜都在晚餐）全部拼成套餐，加上早餐/加餐共519套（早65·午233·晚206·加15），定版固定。套餐按减脂公式图固定搭配不随机拼凑：早餐蛋白15–25g+低GI碳水1份+瓜果100–200g（不用生菜菠菜），午餐一掌心肉+一拳头碳水+两拳头蔬菜，晚餐易消化肉50–100g+少量碳水+高水分蔬菜200g，加餐选1种；成品菜不拆，无肉菜补一份肉鱼虾顿顿有肉，每套三种菜名显示，第三样蔬菜写做法菜名（清炒白菜、蒜蓉西兰花、水煮生菜、凉拌菠菜）；汤52道、炒饭拌饭22道、一锅焖菜40道一个菜就够，只写菜本身不硬拼；食谱只给菜名、食材搭配与营养，不带做法；任一食材不在库或未启用，整道/整套不推荐"],
   ["避坑校验", "土豆/玉米/南瓜/山药算主食不叠米饭，晚餐不无主食（低碳偏好除外），酱料克数封顶且不作一餐组成，即食鸡胸/蛋白棒/代餐/蛋白粉不替代正餐，蔬菜不全生冷，整套推荐先过这道校验"],
   ["中国适配", "米面馒头粥、豆腐豆浆、淡水鱼与时令菜优先；蒸煮炖凉拌优先，少油炸腌制加工肉，盐≤5g，酱油蚝油计入钠"],
   ["安全边界", "热量不低于基础代谢与医嘱下限；孕妇、未成年、糖尿病/肾病/痛风/甲状腺等特殊人群需专业指导"],
@@ -5224,7 +5271,7 @@ const NUTRITION_RULES: [string, string][] = [
  * 以及本 App 采纳哪一派。只提炼结构，不抄博主文案。 */
 const DIET_SCHOOLS: [string, string, string][] = [
   ["211 餐盘派", "蔬菜2拳/半盘、主食1拳、蛋白1掌", "讨论度最高，不想称重就用它；注意蔬菜别偏少、深色菜占一半"],
-  ["万能公式派", "优质碳水+优质蛋白+维生素+膳食纤维", "每餐约350–400kcal的常见搭法，本 App 每餐3样就是它的展开版"],
+  ["万能公式派", "优质碳水+优质蛋白+维生素+膳食纤维", "每餐约350–400kcal的常见搭法，本 App 套餐固定公式就是它的展开版"],
   ["高蛋白派", "鸡胸/虾/鱼/瘦牛/蛋/豆腐，蛋白1.2–1.6g/kg", "保肌肉、饱腹强；别只吃鸡胸，蔬菜水果奶豆不砍，肾脏疾病人群不适用"],
   ["生活化家常派", "日常菜减油减盐、超市选食材、拒绝代餐自虐", "最易长期坚持，与膳食指南一致性最高，本 App 默认这一派"],
   ["懒人一锅蒸/备餐派", "一锅蒸、微波一锅出、一周备餐", "省时省钱；同食材别连吃多天，冷藏不超过3天，蔬菜每天换"],
@@ -5269,7 +5316,7 @@ const XIAOHONGSHU_BLOGGERS: [string, string, string][] = [
 ];
 const BLOGGER_CONSENSUS: string[] = [
   "结构共识：211（一拳主食、一掌蛋白、两拳菜）；焖、蒸、拌优先于水煮，好吃才坚持得久",
-  "食谱库278道成品菜（只午餐/晚餐食材搭配，汤类都在晚餐）与套餐库60套（成品菜+主食）已定版，食材缺失或未启用的食谱/套餐不推荐",
+  "食谱库439道成品菜（只午餐/晚餐食材搭配，汤类、焖菜都在晚餐）全部拼成套餐，加上早餐/加餐共519套（早65·午233·晚206·加15，每套固定公式碳水+肉蛋白成品菜+另配蔬菜，211克数，早餐瓜果不用生菜菠菜），食材缺失或未启用的食谱/套餐不推荐",
   "备餐派与余量优先契合：同蛋白可连2天、蔬菜每天换、冷藏不超过3天",
   "警示：明星极低热量/液断/碳循环不进默认算法，只取结构不取极端量",
 ];
@@ -5549,7 +5596,7 @@ function NutritionPage({
             )}
           </label>
           <p className="px-[2px] text-[12.5px] leading-relaxed" style={{ color: "var(--dim)" }}>
-            默认库只分四区、区内细分：主食23（米饭/薯芋/玉米/面条/面点/杂豆/魔芋）· 蛋白质52（禽畜肉/鱼类/虾贝/蛋奶/豆制品/水煮豆）· 蔬菜70（叶菜/瓜类/茄果/花叶菜/根茎/鲜菌/豆菜/水果）· 坚果10，共155种。你增删食材后数量会变。
+            默认库只分四区、区内细分：主食23（米饭/薯芋/玉米/面条/面点/杂豆/魔芋）· 蛋白质55（禽畜肉/鱼类/虾贝/蛋奶/豆制品/水煮豆）· 蔬菜76（叶菜/瓜类/茄果/花叶菜/根茎/鲜菌/豆菜/水果）· 坚果11，共165种。你增删食材后数量会变。
           </p>
           {groups.length === 0 && (
             <p className="py-[28px] text-center text-[14px]" style={{ color: "var(--dim)" }}>
@@ -5640,7 +5687,7 @@ function NutritionPage({
                       <div
                         key={combo.id}
                         className="flex items-start gap-[12px] py-[11px]"
-                        style={{ borderBottom: "1px solid var(--hairline)" }}
+                        style={{ borderBottom: "1px solid var(--hairline)", contentVisibility: "auto", containIntrinsicSize: "auto 76px" }}
                       >
                         <div className="min-w-0 flex-1">
                           <p className="text-[16px] font-bold leading-[1.35]">{combo.name}</p>
@@ -6707,9 +6754,9 @@ function AddFoodSheet({
 }
 
 // ---------- 食谱专区 / 成品菜 ----------
-// 食谱库 278 道减脂成品菜，只午餐/晚餐的食材搭配（无早餐/加餐，
-// 汤类都在晚餐；含小红书两批 18 篇去重加入的 248 道），不带做法步骤。
-// 套餐 = 成品菜 + 主食；食材来自食材库，缺失/未启用整道不推荐。
+// 食谱库 439 道减脂成品菜，只午餐/晚餐的食材搭配（无早餐/加餐，
+// 汤类都在晚餐），不带做法步骤；439 道全部拼成套餐（加早餐/加餐共 519 套）。
+// 套餐 = 固定公式一顿（碳水+肉蛋白成品菜+另配蔬菜，211）；食材缺失/未启用整套不推荐。
 const RECIPE_TINT: Record<MealType, { bg: string; ink: string }> = {
   breakfast: { bg: "#fdf0d5", ink: "#a8742a" },
   lunch: { bg: "#dff0ea", ink: "#3f7a6a" },
@@ -6787,7 +6834,7 @@ function RecipeTile({ mealType, size = 60, image, alt = "" }: { mealType: MealTy
   );
 }
 
-/** 成品菜实拍图：278 道每道一张真实成品图（见 recipeImages.ts）。
+/** 成品菜实拍图：439 道每道一张真实成品图（见 recipeImages.ts）。
  * 自建套餐没有对应食谱时返回 undefined，显示图标占位，不拿示意图冒充。 */
 function recipeImage(recipe: Recipe): string | undefined {
   return RECIPE_IMAGES[recipe.id];
@@ -6841,17 +6888,20 @@ function RecipeList({
     const cat = recipeCategory(r);
     categoryCounts.set(cat, (categoryCounts.get(cat) ?? 0) + 1);
   }
-  const visible = deduped.filter((r) => {
-    if (mealFilter !== "all" && r.mealType !== mealFilter) return false;
-    if (category !== "all" && recipeCategory(r) !== category) return false;
-    if (highProtein && r.protein < 20) return false;
-    const q = query.trim();
-    if (q) {
-      const hay = [r.name, recipeCategory(r), ...r.tags, ...r.dishItems.map((i) => i.name), r.staple?.name ?? ""].join(" ");
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  // 可用在前、不可用（暂不推荐）沉底，组内保持原顺序（sort 稳定）。
+  const visible = deduped
+    .filter((r) => {
+      if (mealFilter !== "all" && r.mealType !== mealFilter) return false;
+      if (category !== "all" && recipeCategory(r) !== category) return false;
+      if (highProtein && r.protein < 20) return false;
+      const q = query.trim();
+      if (q) {
+        const hay = [r.name, recipeCategory(r), ...r.tags, ...r.dishItems.map((i) => i.name), r.staple?.name ?? ""].join(" ");
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => Number(a.unavailableReason !== null) - Number(b.unavailableReason !== null));
   return (
     <div className="space-y-4">
       <div className="glass flex h-[46px] items-center gap-[8px] rounded-full px-[16px]">
@@ -6920,7 +6970,7 @@ function RecipeList({
       <p className="text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
         {category === "all" ? "全部" : category}共 {visible.length} 道成品菜
         {visible.length !== deduped.length ? ` · 食谱库共 ${deduped.length} 道，每道只归一类不重复` : " · 每道只归一类不重复"}
-        {category === "汤类" ? " · 汤类都在晚餐" : ""}
+        {category === "汤类" ? " · 汤类都在晚餐" : category === "焖菜" ? " · 焖菜都在晚餐" : ""}
       </p>
       {visible.length === 0 ? (
         <EmptyState
@@ -6982,7 +7032,7 @@ function RecipeList({
         </button>
       )}
       <p className="text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
-        只收午餐、晚餐的食材搭配，汤类都在晚餐，不带做法步骤。每道只归一个分类（川菜/蒸菜一锅蒸/炒饭拌饭/炒菜/汤类/凉拌/焖菜/炖煲/煎烤），不重复。任一食材缺失或未启用，该菜不推荐 · 营养为估算，买菜自动拆食材。
+        只收午餐、晚餐的食材搭配，汤类、焖菜都在晚餐，不带做法步骤。每道只归一个分类（川菜/蒸菜一锅蒸/炒饭拌饭/炒菜/汤类/凉拌/焖菜/炖煲/煎烤），不重复。任一食材缺失或未启用，该菜不推荐 · 营养为估算，买菜自动拆食材。
       </p>
     </div>
   );
@@ -7072,15 +7122,23 @@ function parseFridgeText(text: string, foods: Food[]): string[] {
 function FridgeView({
   foods,
   recipes,
+  combos,
   fridgeNames,
   onChange,
   onOpen,
+  onOpenCombo,
+  onApplyCombo,
+  applyBusy = false,
 }: {
   foods: Food[];
   recipes: Recipe[];
+  combos: Combo[];
   fridgeNames: string[];
   onChange: (names: string[]) => void;
   onOpen: (recipe: Recipe) => void;
+  onOpenCombo: (combo: Combo) => void;
+  onApplyCombo: (id: number) => void;
+  applyBusy?: boolean;
 }) {
   const [description, setDescription] = useState(() => fridgeNames.map(fridgeCore).join("、"));
   const [hint, setHint] = useState("");
@@ -7192,6 +7250,22 @@ function FridgeView({
   const visible = readyOnly
     ? scored.filter((s) => s.missing.length === 0 && !s.stapleMissing)
     : scored;
+  // 套餐推荐：只推固定公式完整（碳水+蛋白成品菜+蔬菜，加餐选1种）且食材都在库启用的套餐，
+  // 按冰箱匹配度排，缺的样标克数；缺食材（不在库/未启用）整套不推。
+  const comboScored = combos
+    .filter((c) => comboUnavailableReason(c, foods) === null && comboMissingSlots(c, foods, recipes).length === 0)
+    .map((combo) => {
+      const items = combo.items.filter((i) => i.state === "normal");
+      const have = items.filter((i) => hasItem(i.name));
+      const missing = items.filter((i) => !hasItem(i.name));
+      return { combo, items, have, missing, pct: items.length > 0 ? have.length / items.length : 0 };
+    })
+    .filter((x) => x.have.length > 0)
+    .sort((a, b) => b.pct - a.pct || a.missing.length - b.missing.length || a.combo.kcal - b.combo.kcal);
+  const comboDeduped = comboScored.filter(
+    (x, idx) => comboScored.findIndex((y) => y.combo.mealType === x.combo.mealType && y.combo.name === x.combo.name) === idx,
+  );
+  const comboVisible = (readyOnly ? comboDeduped.filter((x) => x.missing.length === 0) : comboDeduped).slice(0, 5);
 
   return (
     <div>
@@ -7290,7 +7364,75 @@ function FridgeView({
               能直接做
             </button>
           </div>
-          {visible.length === 0 ? (
+          {comboVisible.length > 0 && (
+            <div className="mb-[18px]">
+              <h3 className="mb-[10px] px-[2px] text-[15px] font-bold">套餐推荐 · 碳水+蛋白成品菜+蔬菜</h3>
+              <div className="space-y-[10px]">
+                {comboVisible.map(({ combo, items, have, missing }) => {
+                  const meal = combo.mealType as MealType;
+                  const ready = missing.length === 0;
+                  const recipe = recipeForCombo(recipes, combo);
+                  return (
+                    <section key={combo.id} className="group-card" aria-label={`冰箱推荐套餐 ${combo.name}`}>
+                      <div className="flex gap-3 px-3.5 pt-3">
+                        <RecipeTile mealType={meal} size={60} image={recipe ? recipeImage(recipe) : undefined} alt={recipe ? `${recipe.name}成品菜图` : ""} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start gap-2">
+                            <button
+                              type="button"
+                              aria-label={`看${combo.name}搭配，冰箱已有${have.map((i) => fridgeCore(i.name)).join("、")}${ready ? "，能直接做" : `，缺${missing.map((i) => fridgeCore(i.name)).join("、")}`}`}
+                              onClick={() => onOpenCombo(combo)}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                              style={{ minHeight: 28 }}
+                            >
+                              <span className="shrink-0 rounded-full bg-white px-2 py-[2px] text-[11px] font-medium" style={{ color: "var(--dim)" }}>
+                                {MEAL_LABEL[meal]}
+                              </span>
+                              <span className="truncate text-[15.5px] font-bold leading-snug">{combo.name}</span>
+                            </button>
+                            <span className="shrink-0 text-right">
+                              <span className="block text-[19px] font-bold leading-none tabular-nums">{fmt(combo.kcal)}</span>
+                              <span className="mt-[3px] block text-[11px] tabular-nums" style={{ color: "var(--dim)" }}>
+                                kcal · 蛋白 {Math.round(combo.protein)}g
+                              </span>
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[12.5px] leading-[1.55] tabular-nums" style={{ color: "#3a3a3c" }}>
+                            {[...items].sort((a, b) => comboSlotOrder(a) - comboSlotOrder(b)).map((i) => `${comboSlotLabel(i, meal)} ${recipeItemLabel(i)}`).join(" · ")}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-[6px] pb-3 pt-2">
+                            {ready ? (
+                              <span className="rounded-full px-[10px] py-[3px] text-[12px] font-semibold" style={{ background: "#e6f2e4", color: "#3f7a4a" }}>
+                                能直接做
+                              </span>
+                            ) : (
+                              missing.map((item) => (
+                                <span key={item.name} className="rounded-full px-[10px] py-[3px] text-[12px] font-medium" style={{ background: "#fdf0dd", color: "#b26a1b" }}>
+                                  缺{recipeItemLabel(item).replace(/（[^）]*）/g, "")}
+                                </span>
+                              ))
+                            )}
+                            <span className="flex-1" />
+                            <button
+                              type="button"
+                              aria-label={`把${combo.name}加入今日${MEAL_LABEL[meal]}`}
+                              disabled={applyBusy}
+                              onClick={() => onApplyCombo(combo.id)}
+                              className="rounded-full bg-[var(--ink)] px-4 text-[13px] font-semibold text-white disabled:opacity-40"
+                              style={{ minHeight: 34 }}
+                            >
+                              加入今日
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {visible.length === 0 && comboVisible.length === 0 ? (
             <div className="group-card px-5 py-6 text-center">
               <p className="text-[15px] font-semibold">
                 {readyOnly ? "暂时没有能直接做的菜" : "这些食材暂时配不出食谱"}
@@ -7503,7 +7645,7 @@ function RecipeDetailSheet({
         </button>
       </div>
       <p className="mt-[10px] text-center text-[12px]" style={{ color: "var(--dim)" }}>
-        加入今日按你的热量目标缩放{recipe.staple ? "成品菜+主食整套" : "整份"}，买菜清单拆回食材克数
+        加入今日按固定公式配齐碳水+肉鱼虾成品菜+另配蔬菜，按你的热量目标缩放，买菜清单合并克数
       </p>
     </Sheet>
   );
@@ -7525,6 +7667,248 @@ function comboUnavailableReason(combo: Combo, foods: Food[]): string | null {
     else if (!food.enabled) problems.push(`${item.name}未启用`);
   }
   return problems.length > 0 ? problems.join("、") : null;
+}
+
+/** 套餐固定公式（与服务端同一规则）：碳水主食 + 蛋白成品菜 + 蔬菜，
+ * 211；午晚餐蛋白须含肉鱼虾，鸡蛋豆腐不能单独当一餐蛋白；加餐选
+ * 1 种。返回缺哪样。 */
+function isMeatProtein(name: string): boolean {
+  if (/鸡蛋|鹌鹑蛋|牛奶|酸奶|豆浆|豆腐|豆干|香干|千张|天贝|毛豆|黑豆|扁豆|奶酪|蛋白粉|火腿|香肠|燕麦奶|椰子水|拿铁/.test(name)) return false;
+  return /鸡|鸭|牛|猪|羊|兔|肉|鱼|虾|贝|蟹|鱿|蛤|蚝|蛏|海蜇|排骨|里脊/.test(name);
+}
+function comboSlotOrder(item: ComboItem): number {
+  const zone = zoneOf(item.category);
+  return zone === "主食" ? 0 : zone === "蛋白质" ? 1 : zone === "蔬菜" ? 2 : 3;
+}
+function comboSlotLabel(item: ComboItem, mealType: MealType): string {
+  const zone = zoneOf(item.category);
+  if (zone === "主食") return "主食";
+  if (zone === "蛋白质") return "蛋白";
+  if (zone === "蔬菜") return "蔬果";
+  return zone;
+}
+/**
+ * 一个菜就够（2026-12-27 用户定）：晚餐汤类、午餐炒饭拌饭烩饭、
+ * 一锅焖菜本身就是一顿，只写菜本身，不硬拼主食蔬菜；其他才
+ * 三样拼。共 114 道：汤 52、炒饭拌饭 22、焖菜 40。
+ */
+function isOneDishRecipe(recipe: Recipe | null): boolean {
+  if (!recipe) return false;
+  const category = recipeCategory(recipe);
+  return category === "汤类" || category === "炒饭拌饭" || category === "焖菜";
+}
+
+function comboMissingSlots(combo: Combo, foods: Food[], recipes: Recipe[] = []): string[] {
+  const active = combo.items.filter((i) => i.state === "normal");
+  const meal = combo.mealType as MealType;
+  if (meal === "snack") return active.length === 1 ? [] : ["加餐只选1种"];
+  if (isOneDishRecipe(recipeForCombo(recipes, combo))) return active.length >= 1 ? [] : ["菜本身"];
+  const zoneOfItem = (i: ComboItem) => {
+    const food = (i.foodId !== null ? foods.find((f) => f.id === i.foodId) : undefined) ?? foods.find((f) => f.name === i.name);
+    return zoneOf(food?.category ?? i.category);
+  };
+  const missing: string[] = [];
+  if (!active.some((i) => zoneOfItem(i) === "主食")) missing.push("主食");
+  if (meal === "lunch" || meal === "dinner") {
+    if (!active.some((i) => isMeatProtein(i.name))) missing.push("肉鱼虾");
+  } else if (!active.some((i) => zoneOfItem(i) === "蛋白质")) {
+    missing.push("蛋白质");
+  }
+  if (meal === "lunch" || meal === "dinner") {
+    // 另配蔬菜：成品菜内部的蔬菜不算，须另有一份蔬菜。
+    const recipe = recipeForCombo(recipes, combo);
+    const dishNames = new Set((recipe?.dishItems ?? []).map((i) => i.name));
+    const sideVeg = active.some(
+      (i) =>
+        zoneOfItem(i) === "蔬菜" &&
+        !dishNames.has(i.name) &&
+        ![...dishNames].some((n) => n.includes(i.name) || i.name.includes(n)) &&
+        !(recipe === null && combo.name.includes(i.name.replace(/（[^）]*）/g, ""))),
+    );
+    if (!sideVeg) missing.push("另配蔬菜");
+  } else if (!active.some((i) => zoneOfItem(i) === "蔬菜")) {
+    missing.push("蔬菜水果");
+  }
+  return missing;
+}
+
+/** 套餐搭配一行（2026-12-27 用户定）：每套固定三种菜名显示——
+ * 碳水菜名 + 蛋白菜名 + 蔬菜菜名，如「全麦吐司 + 水煮蛋 + 小番茄」
+ * 「糙米饭 + 番茄牛肉鸡蛋 + 油菜」。合并写法（燕麦鸡蛋碗、红薯配
+ * 豆浆、番茄鸡蛋荞麦面）拆成三种菜名；成品菜是一道菜不拆食材，
+ * 菜里的蔬菜不算另配蔬菜；无肉菜补的肉写进蛋白位「番茄炒蛋配
+ * 鸡胸」，顿顿有肉一眼看清。早餐蔬果是瓜果，不用生菜菠菜。
+ * 加餐选 1 种，只写本身。食材明细仍在点开的调整区里看。 */
+/**
+ * 第三样另配蔬菜写做法菜名，不写光食材名（2026-12-27 用户定）：
+ * 清炒白菜、蒜蓉西兰花、水煮生菜、凉拌菠菜。少油做法：叶菜清炒/
+ * 水煮/凉拌，瓜果凉拌，菌菇清炒。没收录的蔬菜默认清炒。
+ */
+const SIDE_VEG_DISH: Record<string, string> = {
+  白菜: "清炒白菜",
+  西兰花: "蒜蓉西兰花",
+  生菜: "水煮生菜",
+  菠菜: "凉拌菠菜",
+  油菜: "清炒油菜",
+  包菜: "清炒包菜",
+  芹菜: "清炒芹菜",
+  黄瓜: "凉拌黄瓜",
+  番茄: "凉拌番茄",
+  圣女果: "凉拌小番茄",
+  冬瓜: "清炒冬瓜",
+  丝瓜: "清炒丝瓜",
+  苦瓜: "凉拌苦瓜",
+  茄子: "蒸茄子",
+  彩椒: "清炒彩椒",
+  青椒: "清炒青椒",
+  胡萝卜: "清炒胡萝卜",
+  白萝卜: "清炒白萝卜",
+  莲藕: "凉拌藕片",
+  木耳: "凉拌木耳",
+  香菇: "清炒香菇",
+  金针菇: "凉拌金针菇",
+  平菇: "清炒平菇",
+  杏鲍菇: "清炒杏鲍菇",
+  豆芽: "清炒豆芽",
+  绿豆芽: "清炒绿豆芽",
+  黄豆芽: "清炒黄豆芽",
+  芦笋: "清炒芦笋",
+  秋葵: "凉拌秋葵",
+  韭菜: "清炒韭菜",
+  蒜苗: "清炒蒜苗",
+  韭菜花: "清炒韭菜花",
+  紫甘蓝: "凉拌紫甘蓝",
+  上海青: "清炒上海青",
+  西兰苔: "蒜蓉西兰苔",
+  白玉菇: "清炒白玉菇",
+  海鲜菇: "清炒海鲜菇",
+  鹿茸菇: "清炒鹿茸菇",
+  糯米笋: "清炒糯米笋",
+  豌豆尖: "清炒豌豆尖",
+  裙带菜: "凉拌裙带菜",
+  海带: "凉拌海带",
+  紫菜: "紫菜汤",
+  豆角: "清炒豆角",
+  四季豆: "清炒四季豆",
+  荷兰豆: "清炒荷兰豆",
+  玉米笋: "清炒玉米笋",
+  娃娃菜: "清炒娃娃菜",
+  菜花: "清炒菜花",
+  花菜: "清炒花菜",
+  茼蒿: "凉拌茼蒿",
+  空心菜: "清炒空心菜",
+  苋菜: "清炒苋菜",
+  莴笋: "凉拌莴笋",
+  洋葱: "清炒洋葱",
+  南瓜: "蒸南瓜",
+  西葫芦: "清炒西葫芦",
+  口蘑: "清炒口蘑",
+  茶树菇: "清炒茶树菇",
+  猴头菇: "清炒猴头菇",
+  竹笋: "清炒竹笋",
+  春笋: "清炒春笋",
+  芦蒿: "清炒芦蒿",
+  枸杞叶: "清炒枸杞叶",
+  红薯叶: "清炒红薯叶",
+  香菜: "凉拌香菜",
+  泡椒: "泡椒小菜",
+  菌菇: "清炒香菇",
+  油麦菜: "清炒油麦菜",
+  菜心: "清炒菜心",
+  豆苗: "清炒豆苗",
+  芥蓝: "蒜蓉芥蓝",
+  香椿: "凉拌香椿",
+  虫草花: "凉拌虫草花",
+  银耳: "凉拌银耳",
+  百合: "清炒百合",
+  // 水果作第三样时写本身，不加做法。
+  苹果: "苹果",
+  香蕉: "香蕉",
+  橙子: "橙子",
+  蓝莓: "蓝莓",
+  草莓: "草莓",
+  猕猴桃: "猕猴桃",
+  梨: "梨",
+  葡萄: "葡萄",
+  西瓜: "西瓜",
+  火龙果: "火龙果",
+  柚子: "柚子",
+  牛油果: "牛油果",
+  柠檬: "柠檬",
+  菠萝: "菠萝",
+};
+
+function sideVegDishName(name: string): string {
+  const base = name.replace(/（[^）]*）/g, "").trim();
+  return SIDE_VEG_DISH[base] ?? `清炒${base}`;
+}
+
+function comboPairingLabel(combo: Combo, recipes: Recipe[] = []): string {
+  const meal = combo.mealType as MealType;
+  const clean = (name: string): string => {
+    let n = name.replace(/（[^）]*）/g, "").trim();
+    if (n === "全麦面包" && meal === "breakfast") n = "全麦吐司";
+    else if (n === "燕麦片") n = "燕麦";
+    else if (n === "圣女果") n = "小番茄";
+    else if (n === "鸡蛋" && meal === "breakfast") n = combo.name.includes("蒸蛋") ? "蒸蛋" : "水煮蛋";
+    else if (n === "无糖酸奶") n = "酸奶";
+    else if (n === "低脂牛奶") n = "牛奶";
+    else if (n === "鸡胸肉") n = "鸡胸";
+    else if (n === "鸡腿肉") n = "鸡腿";
+    return n;
+  };
+  const active = combo.items.filter((i) => i.state === "normal");
+  if (active.length === 0 || meal === "snack") return combo.name;
+  const stapleItem =
+    active.filter((i) => zoneOf(i.category) === "主食").sort((a, b) => b.grams - a.grams)[0] ?? null;
+  if (meal === "breakfast") {
+    // 早餐三种菜名：碳水 + 蛋白 + 瓜果，合并名拆开逐样写菜名。
+    // 番茄鸡蛋饼/番茄鸡蛋荞麦面是成品菜，保留菜名作蛋白位，
+    // 第三样是另配的瓜果。
+    const sideVeg =
+      active.find((i) => zoneOf(i.category) === "蔬菜" && !combo.name.includes(clean(i.name))) ?? null;
+    if ((combo.name === "番茄鸡蛋饼" || combo.name === "菠菜鸡蛋饼") && stapleItem && sideVeg) {
+      return [clean(stapleItem.name), combo.name, clean(sideVeg.name)].join(" + ");
+    }
+    if (combo.name === "番茄鸡蛋荞麦面" && stapleItem && sideVeg) {
+      return [clean(stapleItem.name), "番茄炒蛋", clean(sideVeg.name)].join(" + ");
+    }
+    const proteinItem =
+      active.filter((i) => zoneOf(i.category) === "蛋白质").sort((a, b) => b.protein - a.protein)[0] ?? null;
+    const vegItem =
+      active.filter((i) => zoneOf(i.category) === "蔬菜").sort((a, b) => b.grams - a.grams)[0] ?? null;
+    const parts = [stapleItem, proteinItem, vegItem]
+      .filter((i): i is ComboItem => i !== null)
+      .map((i) => clean(i.name));
+    return parts.length > 0 ? parts.join(" + ") : combo.name;
+  }
+  const recipe = recipeForCombo(recipes, combo);
+  // 一个菜就够：汤/炒饭/一锅焖菜只写菜本身。
+  if (isOneDishRecipe(recipe)) return recipe?.name ?? combo.name;
+  const dishRaw = (recipe?.name ?? combo.name).trim();
+  if (!dishRaw) return combo.name;
+  // 菜名已含主食时去掉主食部分，保证固定三种菜名不重复。
+  const dish = dishNameWithoutStaple(dishRaw, stapleItem?.name ?? null) || dishRaw;
+  const dishNames = new Set((recipe?.dishItems ?? []).map((i) => i.name));
+  // 另配蔬菜是套餐里菜外补的那份（排在最后），菜里的蔬菜不算。
+  const sideCandidates = active.filter(
+    (i) => zoneOf(i.category) === "蔬菜" && !dishNames.has(i.name) && i.name !== stapleItem?.name,
+  );
+  const sideVeg =
+    sideCandidates.find((i) => !dishRaw.includes(clean(i.name))) ??
+    sideCandidates[sideCandidates.length - 1] ??
+    null;
+  // 无肉成品菜补的肉（不在菜食材里）写进蛋白位，如「番茄炒蛋配鸡胸」。
+  const addedMeat =
+    recipe !== null && ![...dishNames].some((n) => isMeatProtein(n))
+      ? active.find((i) => isMeatProtein(i.name) && !dishNames.has(i.name)) ?? null
+      : null;
+  const parts: string[] = [];
+  if (stapleItem) parts.push(clean(stapleItem.name));
+  parts.push(addedMeat ? `${dish}配${clean(addedMeat.name)}` : dish);
+  // 第三样蔬菜写做法菜名：清炒白菜/蒜蓉西兰花/水煮生菜/凉拌菠菜。
+  if (sideVeg) parts.push(sideVegDishName(sideVeg.name));
+  return parts.join(" + ");
 }
 
 function ComboList({
@@ -7563,201 +7947,183 @@ function ComboList({
   busy?: boolean;
 }) {
   const [mealFilter, setMealFilter] = useState<"all" | MealType>("all");
-  const [sourceFilter, setSourceFilter] = useState("全部来源");
-  const [expandedGroups, setExpandedGroups] = useState<Set<MealType>>(new Set());
-  const sources = [...new Set(combos.map((c) => c.source))].sort((a, b) => {
-    const ia = COMBO_SOURCES.indexOf(a);
-    const ib = COMBO_SOURCES.indexOf(b);
-    return (ia === -1 ? COMBO_SOURCES.length : ia) - (ib === -1 ? COMBO_SOURCES.length : ib);
-  });
-  const filtered = mealFilter !== "all" || sourceFilter !== "全部来源";
   const mealOrder: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
+  // 可用在前、不可用沉底：不可用 = 食材不在库/未启用，或还缺样不能加入；
+  // 组内仍按餐次、id 原顺序。
+  const blockedIds = new Set(
+    combos
+      .filter((c) => comboUnavailableReason(c, foods) !== null || comboMissingSlots(c, foods, recipes).length > 0)
+      .map((c) => c.id),
+  );
   const visible = combos
-    .filter(
-      (c) =>
-        (mealFilter === "all" || c.mealType === mealFilter) &&
-        (sourceFilter === "全部来源" || c.source === sourceFilter),
-    )
-    .sort((a, b) => mealOrder.indexOf(a.mealType as MealType) - mealOrder.indexOf(b.mealType as MealType) || a.id - b.id);
+    .filter((c) => mealFilter === "all" || c.mealType === mealFilter)
+    .sort(
+      (a, b) =>
+        Number(blockedIds.has(a.id)) - Number(blockedIds.has(b.id)) ||
+        mealOrder.indexOf(a.mealType as MealType) - mealOrder.indexOf(b.mealType as MealType) ||
+        a.id - b.id,
+    );
+  const filterOptions: { value: "all" | MealType; label: string }[] = [
+    { value: "all", label: "全部" },
+    { value: "breakfast", label: "早餐" },
+    { value: "lunch", label: "午餐" },
+    { value: "dinner", label: "晚餐" },
+    { value: "snack", label: "加餐" },
+  ];
   return (
-    <div className="space-y-4">
-      <Segmented
-        ariaLabel="按餐次筛选套餐"
-        value={mealFilter}
-        onChange={setMealFilter}
-        options={[
-          { value: "all", label: "全部" },
-          { value: "breakfast", label: "早餐" },
-          { value: "lunch", label: "午餐" },
-          { value: "dinner", label: "晚餐" },
-          { value: "snack", label: "加餐" },
-        ]}
-      />
-      <div
-        role="tablist"
-        aria-label="按来源筛选套餐"
-        className="no-scrollbar -mx-[20px] flex gap-[8px] overflow-x-auto px-[20px] pb-[2px]"
-      >
-        {["全部来源", ...sources].map((src) => {
-          const active = sourceFilter === src;
-          const count = src === "全部来源" ? combos.length : combos.filter((c) => c.source === src).length;
+    <div className="space-y-[10px]">
+      {/* ref2：餐次胶囊筛选 + 右侧套数；全部组合都显示、不分页不隐藏，
+          439 道食谱全拼套餐 + 早餐/加餐都在，每个筛选下该餐次全部
+          套餐都列出来（卡片 content-visibility 跳过屏外渲染保滑动）。 */}
+      <div className="flex items-center gap-[6px]" role="tablist" aria-label="按餐次筛选套餐">
+        {filterOptions.map((opt) => {
+          const active = mealFilter === opt.value;
           return (
             <button
-              key={src}
+              key={opt.value}
               type="button"
               role="tab"
               aria-selected={active}
-              aria-label={`${src}，${count}套`}
-              onClick={() => setSourceFilter(src)}
-              className="shrink-0 rounded-full px-[16px] text-[14px] tabular-nums transition-colors"
+              aria-label={`${opt.label}套餐`}
+              onClick={() => setMealFilter(opt.value)}
+              className="shrink-0 rounded-full px-[15px] text-[14px]"
               style={{
-                minHeight: 38,
-                background: active ? "var(--ink)" : "rgba(120,120,128,0.10)",
-                color: active ? "#ffffff" : "#3a3a3c",
+                minHeight: 36,
+                height: 36,
+                background: active ? "var(--ink)" : "rgba(120,120,128,0.12)",
+                color: active ? "#ffffff" : "#6e6e73",
                 fontWeight: active ? 600 : 400,
               }}
             >
-              {src} {count}
+              {opt.label}
             </button>
           );
         })}
+        <span className="ml-auto shrink-0 text-[13px] tabular-nums" style={{ color: "var(--dim)" }} aria-label={`共${visible.length}套`}>
+          {visible.length}套
+        </span>
       </div>
-      <p className="text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
-        按早餐 · 午餐 · 晚餐 · 加餐分，一套 = 成品菜 + 主食。点套餐看食谱搭配；「调整食材」里每样可以划掉、标买不到或同类替换，加入今日 / 本周按你的热量目标缩放。
-      </p>
       {visible.length === 0 && (
         <EmptyState
           icon="cloche"
-          title={
-            filtered
-              ? `${[sourceFilter !== "全部来源" ? sourceFilter : null, mealFilter !== "all" ? MEAL_LABEL[mealFilter] : null].filter(Boolean).join(" · ")}还没有套餐`
-              : "还没有套餐"
-          }
+          title={mealFilter !== "all" ? `${MEAL_LABEL[mealFilter]}还没有套餐` : "还没有套餐"}
           sub="粘贴一段博主食谱文字，拆开挑着要，就能建一套自己的搭配。"
           actionLabel="添加套餐"
           onAction={onAdd}
-          secondaryLabel={filtered ? "查看全部套餐" : undefined}
-          onSecondary={filtered ? () => { setMealFilter("all"); setSourceFilter("全部来源"); } : undefined}
+          secondaryLabel={mealFilter !== "all" ? "查看全部套餐" : undefined}
+          onSecondary={mealFilter !== "all" ? () => setMealFilter("all") : undefined}
         />
       )}
-      <div className="space-y-3">
+      <div className="space-y-[10px]">
         {visible.map((combo) => {
           const open = expanded === combo.id;
-          const active = combo.items.filter((i) => i.state === "normal");
           const unavailable = comboUnavailableReason(combo, foods);
+          const missing = comboMissingSlots(combo, foods, recipes);
+          const blocked = unavailable !== null || missing.length > 0;
           const meal = combo.mealType as MealType;
-          const groupList = visible.filter((c) => c.mealType === meal);
-          const groupIndex = groupList.indexOf(combo);
-          const groupOpen = mealFilter !== "all" || expandedGroups.has(meal);
-          if (!groupOpen && groupIndex >= 2) return null;
           const recipe = recipeForCombo(recipes, combo);
-          const stapleItem = active.find((i) => zoneOf(i.category) === "主食") ?? null;
-          const dishItems = active.filter((i) => i !== stapleItem);
+          // 实物图：对应食谱成品图优先；午餐汤类食谱在晚餐时按菜名找图；
+          // 早餐/加餐套餐用专用实拍图（comboImages.ts）；自建套餐无图占位。
+          const image =
+            (recipe ? recipeImage(recipe) : undefined) ??
+            (() => {
+              const byName = recipes.find((r) => r.name === combo.name);
+              return byName ? recipeImage(byName) : undefined;
+            })() ??
+            COMBO_IMAGES[`${meal}:${combo.name}`];
+          const pairing = comboPairingLabel(combo, recipes);
           return (
-            <div key={`group-${combo.id}`}>
-              {groupIndex === 0 && (
-                <div className="flex items-baseline justify-between px-[2px] pb-[2px] pt-[10px]">
-                  <h3 className="flex items-baseline gap-2">
-                    <span className="text-[19px] font-bold">{MEAL_LABEL[meal]}</span>
-                    <span className="text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
-                      {MEAL_TIME[meal]} · {groupList.length}套
+            <section
+              key={combo.id}
+              className="bg-white"
+              style={{ borderRadius: 24, border: "1px solid rgba(0,0,0,0.05)", boxShadow: "0 8px 28px rgba(31,38,60,0.07)", contentVisibility: "auto", containIntrinsicSize: "auto 114px" }}
+              aria-label={`套餐 ${pairing}（${combo.name}）`}
+            >
+              <div className="flex items-center gap-[14px] p-[14px]">
+                {image ? (
+                  <img
+                    src={image}
+                    alt={`${pairing}成品图`}
+                    loading="lazy"
+                    className="shrink-0 object-cover"
+                    style={{ width: 86, height: 86, borderRadius: 18, background: "var(--group)" }}
+                  />
+                ) : (
+                  <span
+                    aria-hidden
+                    className="flex shrink-0 items-center justify-center"
+                    style={{ width: 86, height: 86, borderRadius: 18, background: "var(--group)", color: "var(--dim)" }}
+                  >
+                    <Icon name="cloche" size={40} strokeWidth={1.5} />
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="shrink-0 rounded-full px-[10px] py-[2px] text-[12px] leading-[1.4]"
+                      style={{ background: "rgba(120,120,128,0.12)", color: "#6e6e73" }}
+                    >
+                      {MEAL_LABEL[meal]}
                     </span>
-                  </h3>
-                  {mealFilter === "all" && groupList.length > 2 && (
                     <button
                       type="button"
-                      aria-label={groupOpen ? `收起${MEAL_LABEL[meal]}套餐` : `查看全部${groupList.length}套${MEAL_LABEL[meal]}套餐`}
-                      aria-expanded={groupOpen}
-                      onClick={() =>
-                        setExpandedGroups((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(meal)) next.delete(meal);
-                          else next.add(meal);
-                          return next;
-                        })
-                      }
-                      className="text-[13px]"
-                      style={{ color: "var(--dim)", minHeight: 28 }}
+                      aria-label={`${open ? "收起" : "调整"}套餐${pairing}（${combo.name}）`}
+                      aria-expanded={open}
+                      onClick={() => setExpanded(open ? -1 : combo.id)}
+                      className="ml-auto shrink-0 text-[12.5px]"
+                      style={{ minHeight: 28, color: "var(--dim)" }}
                     >
-                      {groupOpen ? "收起" : "全部 ›"}
+                      {open ? "收起" : "调整"}
                     </button>
-                  )}
-                </div>
-              )}
-            <section key={combo.id} className="group-card" aria-label={`套餐 ${combo.name}`}>
-              <div className="px-4 pt-3.5">
-                <div className="flex items-center gap-3">
-                  <RecipeTile mealType={meal} size={52} image={recipe ? recipeImage(recipe) : undefined} alt={recipe ? `${recipe.name}成品菜图` : ""} />
+                  </div>
                   <button
                     type="button"
-                    aria-label={`看${combo.name}食谱搭配`}
+                    aria-label={`看搭配 ${pairing}（${combo.name}）`}
                     onClick={() => onOpenRecipe(combo)}
-                    className="min-w-0 flex-1 text-left"
-                    style={{ minHeight: 46 }}
+                    className="mt-[6px] block w-full text-left text-[17px] font-bold leading-[1.35]"
+                    style={{ minHeight: 24, overflowWrap: "anywhere" }}
                   >
-                    <span className="block truncate text-[16px] font-bold leading-snug">{combo.name}</span>
-                    <span className="mt-0.5 block text-[12px]" style={{ color: "var(--dim)" }}>
-                      {MEAL_LABEL[meal]}套餐 · 成品菜
+                    {pairing}
+                  </button>
+                  {unavailable && (
+                    <p className="mt-[3px] text-[12px] font-medium leading-snug" style={{ color: "#b42318" }}>
+                      不可用 · {unavailable}
+                    </p>
+                  )}
+                  {!unavailable && missing.length > 0 && (
+                    <p className="mt-[3px] text-[12px] font-medium leading-snug" style={{ color: "#b42318" }}>
+                      还缺{missing.join("、")}，补齐后才能加入
+                    </p>
+                  )}
+                  <div className="mt-[8px] flex items-center gap-2">
+                    <span className="text-[14px] tabular-nums" style={{ color: "var(--dim)" }}>
+                      约{fmt(combo.kcal)} kcal
                     </span>
-                  </button>
-                  <span className="shrink-0 text-right">
-                    <span className="block text-[20px] font-bold leading-none tabular-nums">{fmt(combo.kcal)}</span>
-                    <span className="mt-1 block text-[11px] tabular-nums" style={{ color: "var(--dim)" }}>kcal · 蛋白 {fmt1(combo.protein)}g</span>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  aria-label={`看${combo.name}搭配，食材${dishItems.map(recipeItemLabel).join("、") || "已全部划掉"}`}
-                  onClick={() => onOpenRecipe(combo)}
-                  className="mt-2.5 block max-w-full truncate rounded-full bg-white px-3.5 text-left text-[12.5px] tabular-nums"
-                  style={{ minHeight: 32, boxShadow: "0 1px 6px rgba(0,0,0,0.06)" }}
-                >
-                  {dishItems.map(recipeItemLabel).join(" · ") || "食材已全部划掉"}
-                </button>
-                {unavailable && (
-                  <p className="mt-2 text-[12px] font-medium leading-snug" style={{ color: "#b42318" }}>
-                    不可用 · {unavailable}，不会推荐或生成
-                  </p>
-                )}
-                <div className="mt-1 flex items-center gap-2 py-2.5" style={{ borderTop: "1px solid var(--hairline)" }}>
-                  <span className="text-[13px]" style={{ color: "var(--dim)" }}>主食</span>
-                  <span className="min-w-0 flex-1 truncate text-[15px] font-bold">
-                    {stapleItem ? recipeItemLabel(stapleItem) : "无 · 直接吃"}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`${open ? "收起" : "调整"}套餐${combo.name}食材`}
-                    aria-expanded={open}
-                    onClick={() => setExpanded(open ? -1 : combo.id)}
-                    className="shrink-0 rounded-full px-3 text-[12px] font-medium"
-                    style={{ minHeight: 34, background: "rgba(120,120,128,0.12)" }}
-                  >
-                    {open ? "收起" : "调整食材"}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={unavailable ? `${combo.name}不可用，${unavailable}` : `把${combo.name}加入今日${MEAL_LABEL[meal]}`}
-                    disabled={busy || unavailable !== null}
-                    onClick={() => onApply(combo.id, "today")}
-                    className="shrink-0 rounded-full bg-[var(--ink)] px-4 text-[13px] font-semibold text-white disabled:opacity-40"
-                    style={{ minHeight: 34 }}
-                  >
-                    加入今日
-                  </button>
+                    <button
+                      type="button"
+                      aria-label={blocked ? `${pairing}（${combo.name}）暂不能加入今日` : `把${pairing}（${combo.name}）加入今日${MEAL_LABEL[meal]}`}
+                      disabled={busy || blocked}
+                      onClick={() => onApply(combo.id, "today")}
+                      className="ml-auto shrink-0 rounded-full bg-[var(--ink)] px-[16px] text-[14px] font-semibold text-white disabled:opacity-40"
+                      style={{ minHeight: 36, height: 36 }}
+                    >
+                      加入今日
+                    </button>
+                  </div>
                 </div>
               </div>
               {open && (
-                <div className="px-4 pb-4">
+                <div className="px-3.5 pb-3.5">
                   <ul>
                     {combo.items.map((item, index) => {
                       const off = item.state !== "normal";
-                      const itemFood = item.foodId !== null ? foods.find((f) => f.id === item.foodId) : undefined;
+                      const itemFood = item.foodId !== null ? foods.find((f) => f.id === item.foodId) : foods.find((f) => f.name === item.name);
                       return (
                         <li key={`${item.name}-${index}`} className="hairline-b flex items-center gap-2.5 py-2.5">
                           <CategoryTile category={item.category} name={item.name} size={34} />
                           <span className="min-w-0 flex-1" style={{ opacity: off ? 0.45 : 1 }}>
                             <span className="block truncate text-[14px] font-semibold leading-snug" style={{ textDecoration: item.state === "removed" ? "line-through" : "none" }}>
-                              {item.name}
+                              {comboSlotLabel(item, meal)} · {item.name}
                               {!off && !itemFood && <span className="ml-1.5 text-[11px] font-medium" style={{ color: "#b42318" }}>已不在食材库</span>}
                               {!off && itemFood && !itemFood.enabled && <span className="ml-1.5 text-[11px] font-medium" style={{ color: "#b42318" }}>未启用</span>}
                               {item.state === "unavailable" && <span className="ml-1.5 text-[11px] font-medium" style={{ color: "#6e6e73" }}>买不到</span>}
@@ -7782,7 +8148,7 @@ function ComboList({
                               <button
                                 type="button"
                                 aria-label={`划掉${item.name}，不爱吃`}
-                              disabled={busy}
+                                disabled={busy}
                                 onClick={() => onUpdateItems(combo, combo.items.map((i, idx) => (idx === index ? { ...i, state: "removed" as const } : i)))}
                                 className="shrink-0 rounded-full bg-white px-2.5 text-[12px] disabled:opacity-50"
                                 style={{ minHeight: 32, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
@@ -7792,7 +8158,7 @@ function ComboList({
                               <button
                                 type="button"
                                 aria-label={`${item.name}买不到`}
-                              disabled={busy}
+                                disabled={busy}
                                 onClick={() => onUpdateItems(combo, combo.items.map((i, idx) => (idx === index ? { ...i, state: "unavailable" as const } : i)))}
                                 className="shrink-0 rounded-full bg-white px-2.5 text-[12px] disabled:opacity-50"
                                 style={{ minHeight: 32, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
@@ -7802,7 +8168,7 @@ function ComboList({
                               <button
                                 type="button"
                                 aria-label={`同类替换${item.name}`}
-                              disabled={busy}
+                                disabled={busy}
                                 onClick={() => onReplace(combo, index)}
                                 className="shrink-0 rounded-full bg-white px-2.5 text-[12px] disabled:opacity-50"
                                 style={{ minHeight: 32, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
@@ -7816,28 +8182,30 @@ function ComboList({
                     })}
                   </ul>
                   <p className="mt-2.5 text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-                    当前合计 {fmt(combo.kcal)} kcal · 蛋白 {combo.protein}g（估算，划掉后实时重算）
+                    {recipe ? `食谱 · ${recipe.name}` : combo.source} · 当前合计 {fmt(combo.kcal)} kcal · 蛋白 {combo.protein}g（估算，加入时按热量目标缩放，买菜清单自动合并克数）
                   </p>
-                  {unavailable && (
+                  {(unavailable || missing.length > 0) && (
                     <p className="mt-2.5 text-[12px] font-medium leading-relaxed" style={{ color: "#b42318" }}>
-                      这套暂不可用：{unavailable}。先在食材库启用，或把这样食材替换/划掉；在此之前不会被推荐或生成。
+                      {unavailable
+                        ? `这套暂不可用：${unavailable}。先在食材库启用，或把这样食材替换/恢复；在此之前不会被推荐或生成。`
+                        : `这套还缺${missing.join("、")}：划掉/标买不到后要用同类替换或恢复，按固定公式补齐碳水+蛋白成品菜+蔬菜（午晚餐须含肉鱼虾），才能加入今日/一周、被抽一顿和冰箱推荐。`}
                     </p>
                   )}
                   <div className="mt-3 grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      aria-label={unavailable ? `${combo.name}不可用，${unavailable}` : `把${combo.name}加入今日`}
-                      disabled={busy || unavailable !== null}
+                      aria-label={blocked ? `${combo.name}暂不能加入今日` : `把${combo.name}加入今日`}
+                      disabled={busy || blocked}
                       onClick={() => onApply(combo.id, "today")}
                       className="rounded-full bg-[var(--ink)] py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
                       style={{ minHeight: 44 }}
                     >
-                      加入今日{MEAL_LABEL[combo.mealType as MealType]}
+                      加入今日{MEAL_LABEL[meal]}
                     </button>
                     <button
                       type="button"
-                      aria-label={unavailable ? `${combo.name}不可用，${unavailable}` : `把${combo.name}放入本周`}
-                      disabled={busy || unavailable !== null}
+                      aria-label={blocked ? `${combo.name}暂不能放入本周` : `把${combo.name}放入本周`}
+                      disabled={busy || blocked}
                       onClick={() => onApply(combo.id, "week")}
                       className="rounded-full bg-white py-2.5 text-[13px] font-semibold disabled:opacity-40"
                       style={{ minHeight: 44, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
@@ -7866,24 +8234,13 @@ function ComboList({
                 </div>
               )}
             </section>
-            </div>
           );
         })}
       </div>
       {visible.length > 0 && (
-        <p className="text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
-          任一食材缺失或未启用，整套不推荐 · 买菜自动拆食材
+        <p className="pt-0.5 text-center text-[11.5px] leading-relaxed" style={{ color: "var(--dim)" }}>
+          点开套餐可加入一周 · 替换食材
         </p>
-      )}
-      {visible.length > 0 && (
-        <button
-          type="button"
-          onClick={onAdd}
-          className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--ink)] h-[50px] text-[16px] font-semibold text-white"
-          style={{ minHeight: 50, boxShadow: "0 10px 26px rgba(0,0,0,0.18)" }}
-        >
-          <Icon name="plus" size={18} /> 添加套餐（粘贴食谱文字）
-        </button>
       )}
     </div>
   );
@@ -8632,6 +8989,9 @@ function ComboSheet({
             onChange={setMealType}
             options={(Object.keys(MEAL_LABEL) as MealType[]).map((t) => ({ value: t, label: MEAL_LABEL[t] }))}
           />
+          <p className="text-[12px] leading-relaxed" style={{ color: "var(--dim)" }}>
+            一套 = 这一顿全部食物，固定公式：优质碳水 + 优质蛋白成品菜 + 膳食纤维蔬菜（211），午晚餐蛋白须含肉鱼虾、鸡蛋豆腐不能单独当蛋白；加餐选1种。缺样时列表会标出来，补齐后才能加入和被推荐。
+          </p>
 
           {items.length > 0 && (
             <div className="group-card px-4 py-1">

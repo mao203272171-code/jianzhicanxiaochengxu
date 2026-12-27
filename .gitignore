@@ -13,3 +13,4 @@ audits/
 data/
 # 食谱实物图以 *.webp.b64 文本入库，构建时解码生成的 .webp 不入库
 client/src/assets/recipes/*.webp
+client/src/assets/combos/*.webp

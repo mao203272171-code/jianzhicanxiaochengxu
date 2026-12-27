@@ -6,16 +6,18 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function decodeAssets(repoRoot: string): number {
-  const dir = join(repoRoot, "client/src/assets/recipes");
-  if (!existsSync(dir)) return 0;
   let n = 0;
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith(".webp.b64")) continue;
-    const out = join(dir, name.slice(0, -4));
-    if (existsSync(out)) continue;
-    writeFileSync(out, Buffer.from(readFileSync(join(dir, name), "utf8").trim(), "base64"));
-    n++;
+  for (const sub of ["recipes", "combos"]) {
+    const dir = join(repoRoot, "client/src/assets", sub);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".webp.b64")) continue;
+      const out = join(dir, name.slice(0, -4));
+      if (existsSync(out)) continue;
+      writeFileSync(out, Buffer.from(readFileSync(join(dir, name), "utf8").trim(), "base64"));
+      n++;
+    }
   }
-  if (n > 0) console.log(`[build] decoded ${n} recipe photos from base64`);
+  if (n > 0) console.log(`[build] decoded ${n} photos from base64`);
   return n;
 }
