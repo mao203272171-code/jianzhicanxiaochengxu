@@ -1688,6 +1688,7 @@ function SwipeDeleteRow({
   onDelete,
   deleting = false,
   isLast = false,
+  rounded = false,
   children,
 }: {
   open: boolean;
@@ -1697,6 +1698,8 @@ function SwipeDeleteRow({
   onDelete: () => void;
   deleting?: boolean;
   isLast?: boolean;
+  /** 套餐卡这类独立圆角卡：容器同圆角、前景白底，滑动时卡形不变。 */
+  rounded?: boolean;
   children: ReactNode;
 }) {
   const [dragOffset, setDragOffset] = useState<number | null>(null);
@@ -1717,7 +1720,10 @@ function SwipeDeleteRow({
   };
 
   return (
-    <div className={`relative overflow-hidden ${isLast ? "" : "hairline-b"}`}>
+    <div
+      className={`relative overflow-hidden ${rounded || isLast ? "" : "hairline-b"}`}
+      style={rounded ? { borderRadius: 24 } : undefined}
+    >
       <button
         type="button"
         aria-label={deleteLabel}
@@ -1734,7 +1740,7 @@ function SwipeDeleteRow({
         className={`swipe-fg relative ${dragOffset !== null ? "dragging" : ""}`}
         style={{
           transform: `translateX(${offset}px)`,
-          background: "var(--group)",
+          background: rounded ? "#ffffff" : "var(--group)",
           touchAction: "pan-y",
         }}
         onPointerDown={(e) => {
@@ -2053,7 +2059,8 @@ function MealRow({
 /**
  * Home meal section (fusion layout): meal name + time, big kcal, ingredient
  * capsules, protein target dot, and a plain-text white 换一换 pill.
- * Tapping the meal header expands per-item kcal detail.
+ * Tapping anywhere on the card expands/collapses per-item kcal detail
+ * (the 换一换 pill stops propagation so swapping never toggles).
  */
 function TodayMealRow({
   meal,
@@ -2082,14 +2089,14 @@ function TodayMealRow({
   const protein = Math.round(meal.protein);
   const reached = protein >= proteinTarget;
   return (
-    <div className="group-card">
+    <div className="group-card cursor-pointer" onClick={() => setOpen(!open)}>
       <div className="px-[17px] py-[10px] [@media(max-height:820px)]:py-[3px]">
         <div className="flex items-start gap-[10px]">
+          {/* 整卡 onClick 切换展开；此按钮保留键盘/读屏入口，点击冒泡到卡片只切换一次。 */}
           <button
             type="button"
             aria-label={`${open ? "收起" : "展开"}${MEAL_LABEL[type]}明细`}
             aria-expanded={open}
-            onClick={() => setOpen(!open)}
             className="flex min-w-0 flex-1 items-center gap-[8px] text-left"
             style={{ minHeight: 26 }}
           >
@@ -2131,7 +2138,10 @@ function TodayMealRow({
             <button
               type="button"
               aria-label={swapLabel}
-              onClick={onSwap}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSwap();
+              }}
               disabled={swapping || swapDisabled}
               className="h-[30px] w-[64px] shrink-0 rounded-full bg-white text-[12.5px] font-medium disabled:opacity-50"
               style={{ minHeight: 30, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
@@ -4521,7 +4531,6 @@ export function App() {
                 combos={combos}
                 fridgeNames={fridgeNames}
                 onChange={changeFridge}
-                onOpen={(recipe) => setRecipeDetailId(recipe.id)}
                 onOpenCombo={(combo) => {
                   const recipe = recipeForCombo(recipes, combo);
                   setRecipeDetailId(recipe ? recipe.id : `combo-${combo.id}`);
@@ -7617,9 +7626,11 @@ function RecipeList({
 
 
 /** 冰箱推荐（按预览图 fridge2）：一句话描述冰箱有什么 + 常用胶囊点选，
- * 点「推荐能做的菜」从食谱库按匹配度推荐，卡片标已有/能直接做/缺什么。
- * 匹配按食材核心名，米饭类、鸡腿/鸡腿肉等同物别名互通；
- * 主食缺失单独标注（可换家里主食），不和菜食材混在一起。 */
+ * 点「推荐能做的菜」只从我的套餐里按匹配度推荐（2026-12-28 用户定：
+ * 冰箱只推荐我的套餐，没有就不推荐，系统食谱/系统菜不进冰箱），
+ * 卡片标已有/能直接做/缺什么。匹配按食材核心名，米饭类、
+ * 鸡腿/鸡腿肉等同物别名互通。recipes 只用来给套餐配图和判缺样，
+ * 不作为推荐来源。 */
 const FRIDGE_ALIASES: string[][] = [
   ["糙米饭", "白米饭", "藜麦饭", "小米粥", "杂粮粥"],
   ["鸡腿肉", "鸡腿"],
@@ -7706,7 +7717,6 @@ function FridgeView({
   combos,
   fridgeNames,
   onChange,
-  onOpen,
   onOpenCombo,
   onApplyCombo,
   applyBusy = false,
@@ -7716,7 +7726,6 @@ function FridgeView({
   combos: Combo[];
   fridgeNames: string[];
   onChange: (names: string[]) => void;
-  onOpen: (recipe: Recipe) => void;
   onOpenCombo: (combo: Combo) => void;
   onApplyCombo: (id: number) => void;
   applyBusy?: boolean;
@@ -7725,7 +7734,6 @@ function FridgeView({
   const [hint, setHint] = useState("");
   const [recommended, setRecommended] = useState(false);
   const [readyOnly, setReadyOnly] = useState(false);
-  const [shownCount, setShownCount] = useState(10);
   const [listening, setListening] = useState(false);
   const resultRef = useRef<HTMLDivElement>(null);
 
@@ -7780,7 +7788,6 @@ function FridgeView({
     setHint("");
     onChange(recognized);
     setReadyOnly(false);
-    setShownCount(10);
     setRecommended(true);
     window.setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   };
@@ -7822,30 +7829,10 @@ function FridgeView({
     rec.start();
   };
 
-  const scored = recipes
-    .filter((r) => !r.unavailableReason)
-    .map((recipe) => {
-      const dish = recipe.dishItems;
-      const have = dish.filter((i) => hasItem(i.name));
-      const missing = dish.filter((i) => !hasItem(i.name));
-      const stapleMissing = recipe.staple && !hasItem(recipe.staple.name) ? recipe.staple : null;
-      const total = dish.length + (recipe.staple ? 1 : 0);
-      const haveCount = have.length + (recipe.staple && !stapleMissing ? 1 : 0);
-      return { recipe, have, missing, stapleMissing, total, haveCount, pct: total > 0 ? haveCount / total : 0 };
-    })
-    .filter((s) => s.have.length > 0)
-    .sort(
-      (a, b) =>
-        b.pct - a.pct ||
-        a.missing.length + (a.stapleMissing ? 1 : 0) - (b.missing.length + (b.stapleMissing ? 1 : 0)) ||
-        b.have.length - a.have.length ||
-        a.recipe.kcal - b.recipe.kcal,
-    );
-  const visible = readyOnly
-    ? scored.filter((s) => s.missing.length === 0 && !s.stapleMissing)
-    : scored;
-  // 套餐推荐：只推固定公式完整（碳水+蛋白成品菜+蔬菜，加餐选1种）且食材都在库启用的套餐，
-  // 按冰箱匹配度排，缺的样标克数；缺食材（不在库/未启用）整套不推。
+  // 只推荐我的套餐（combos 就是「我的套餐」当前列表）：系统食谱不进冰箱，
+  // 我的套餐里没有匹配的就不推荐，不拿系统菜凑。固定公式完整的系统套餐
+  // （已导入进我的套餐的）与客户套餐都按冰箱匹配度排，缺的样标克数；
+  // 食材不在库/未启用的整套不推。
   const comboScored = combos
     .filter(
       (c) =>
@@ -7949,7 +7936,7 @@ function FridgeView({
               type="button"
               aria-label="只看能直接做的菜"
               aria-pressed={readyOnly}
-              onClick={() => { setReadyOnly(!readyOnly); setShownCount(10); }}
+              onClick={() => setReadyOnly(!readyOnly)}
               className="rounded-full text-[13.5px] transition-colors"
               style={{
                 minHeight: 34,
@@ -8030,93 +8017,17 @@ function FridgeView({
               </div>
             </div>
           )}
-          {visible.length === 0 && comboVisible.length === 0 ? (
+          {comboVisible.length === 0 && (
             <div className="group-card px-5 py-6 text-center">
               <p className="text-[15px] font-semibold">
-                {readyOnly ? "暂时没有能直接做的菜" : "这些食材暂时配不出食谱"}
+                {readyOnly ? "暂时没有能直接做的套餐" : "我的套餐里暂时没有能用这些食材做的"}
               </p>
               <p className="mt-1.5 text-[13px] leading-relaxed" style={{ color: "var(--dim)" }}>
                 {readyOnly
-                  ? "关掉「能直接做」，看看缺一样就能做的。"
-                  : recipes.length === 0 && combos.length === 0
-                    ? "系统套餐还没导入，你也还没添加。先去我的套餐导入或自己添加，这里就能按冰箱推荐。"
-                    : "再加几样常见的蛋白或蔬菜试试，如鸡蛋、豆腐、鸡胸肉、西兰花。"}
+                  ? "关掉「能直接做」，看看缺一样就能做的套餐。"
+                  : "冰箱只推荐我的套餐。再加几样冰箱里有的食材试试，或去我的套餐上传新套餐。"}
               </p>
             </div>
-          ) : (
-            <div className="space-y-[14px]">
-              {visible.slice(0, shownCount).map(({ recipe, have, missing, stapleMissing, total, haveCount }) => {
-                const ready = missing.length === 0 && !stapleMissing;
-                return (
-                  <button
-                    key={recipe.id}
-                    type="button"
-                    aria-label={`看搭配 ${recipe.name}，已有${have.map((i) => fridgeCore(i.name)).join("、")}${ready ? "，能直接做" : `，缺${[...missing.map((i) => fridgeCore(i.name)), ...(stapleMissing ? [`主食${fridgeCore(stapleMissing.name)}`] : [])].join("、")}`}，${recipe.kcal}千卡，蛋白${Math.round(recipe.protein)}克`}
-                    onClick={() => onOpen(recipe)}
-                    className="flex w-full items-center gap-[14px] rounded-[24px] bg-white p-[14px] text-left"
-                    style={{ minHeight: 100, boxShadow: "0 8px 28px rgba(31,38,60,0.08)" }}
-                  >
-                    <RecipeTile mealType={recipe.mealType} size={72} image={recipeImage(recipe)} alt={`${recipe.name}成品菜图`} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[17px] font-bold leading-snug">{recipe.name}</span>
-                      <span className="mt-[3px] block truncate text-[13px]" style={{ color: "var(--dim)" }}>
-                        已有 {have.map((i) => fridgeCore(i.name)).join(" · ")}
-                        {recipe.staple && !stapleMissing ? ` · 主食${fridgeCore(recipe.staple.name)}` : ""}
-                        {` · 匹配 ${haveCount}/${total}`}
-                      </span>
-                      <span className="mt-[8px] flex flex-wrap gap-[6px]">
-                        {ready ? (
-                          <span
-                            className="rounded-full px-[10px] py-[3px] text-[12px] font-semibold"
-                            style={{ background: "#e6f2e4", color: "#3f7a4a" }}
-                          >
-                            能直接做
-                          </span>
-                        ) : (
-                          <>
-                            {missing.map((item) => (
-                              <span
-                                key={item.name}
-                                className="rounded-full px-[10px] py-[3px] text-[12px] font-medium"
-                                style={{ background: "#fdf0dd", color: "#b26a1b" }}
-                              >
-                                缺{recipeItemLabel(item).replace(/（[^）]*）/g, "")}
-                              </span>
-                            ))}
-                            {stapleMissing && (
-                              <span
-                                className="rounded-full px-[10px] py-[3px] text-[12px] font-medium"
-                                style={{ background: "#fdf0dd", color: "#b26a1b" }}
-                              >
-                                缺主食{recipeItemLabel(stapleMissing).replace(/（[^）]*）/g, "")}
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-right">
-                      <span className="block text-[24px] font-bold leading-none tabular-nums">{recipe.kcal}</span>
-                      <span className="mt-[3px] block text-[11.5px]" style={{ color: "var(--dim)" }}>kcal</span>
-                      <span className="mt-[7px] block text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
-                        蛋白 {Math.round(recipe.protein)}g
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {visible.length > shownCount && (
-            <button
-              type="button"
-              aria-label={`显示更多推荐，还有${visible.length - shownCount}道`}
-              onClick={() => setShownCount((n) => n + 10)}
-              className="mt-[14px] w-full rounded-full text-[15px] font-semibold"
-              style={{ minHeight: 50, background: "rgba(120,120,128,0.10)" }}
-            >
-              显示更多（还有 {visible.length - shownCount} 道）
-            </button>
           )}
           <p className="mt-[18px] text-center text-[13px]" style={{ color: "var(--dim)" }}>
             缺的食材会标出来，买齐就能做
@@ -9034,6 +8945,8 @@ function ComboList({
   busy?: boolean;
 }) {
   const [mealFilter, setMealFilter] = useState<"all" | MealType>("all");
+  // 套餐左滑删除：同一时间只展开一张卡，点删除走原确认弹窗。
+  const [openSwipeComboId, setOpenSwipeComboId] = useState<number | null>(null);
   const mealOrder: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
   // 可用在前、不可用沉底：不可用 = 食材不在库/未启用，或还缺样不能加入；
   // 组内仍按餐次、id 原顺序。
@@ -9140,8 +9053,22 @@ function ComboList({
           const image = comboImageSrc(combo, recipes);
           const pairing = comboPairingLabel(combo, recipes);
           return (
-            <section
+            <SwipeDeleteRow
               key={combo.id}
+              rounded
+              open={openSwipeComboId === combo.id}
+              onOpenChange={(open) => setOpenSwipeComboId(open ? combo.id : null)}
+              onSwipeStart={() => {
+                if (openSwipeComboId !== combo.id) setOpenSwipeComboId(null);
+              }}
+              deleteLabel={`左滑删除套餐${combo.name}`}
+              deleting={busy}
+              onDelete={() => {
+                setOpenSwipeComboId(null);
+                onDelete(combo);
+              }}
+            >
+            <section
               className="bg-white"
               style={{ borderRadius: 24, border: "1px solid rgba(0,0,0,0.05)", boxShadow: "0 8px 28px rgba(31,38,60,0.07)", contentVisibility: "auto", containIntrinsicSize: "auto 114px" }}
               aria-label={`套餐 ${pairing}（${combo.name}）`}
@@ -9351,12 +9278,13 @@ function ComboList({
                 </div>
               )}
             </section>
+            </SwipeDeleteRow>
           );
         })}
       </div>
       {visible.length > 0 && (
         <p className="pt-0.5 text-center text-[11.5px] leading-relaxed" style={{ color: "var(--dim)" }}>
-          点开套餐可加入一周 · 替换食材
+          点开套餐可加入一周 · 替换食材 · 左滑可删除
         </p>
       )}
     </div>
