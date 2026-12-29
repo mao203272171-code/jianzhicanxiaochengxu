@@ -9,6 +9,10 @@ type MealType = z.infer<typeof mealTypeEnum>;
 const mealItemSchema = z.object({
   foodId: z.number(),
   name: z.string().trim().min(1).max(30),
+  // 原菜名与具体量（煮鸡蛋 / 1个）：与我的套餐逐字一致显示，
+  // 不简化成光食材名（2026-12-28 用户定）。
+  label: z.string().trim().min(1).max(30).optional(),
+  qty: z.string().trim().min(1).max(12).optional(),
   category: z.string().max(20),
   emoji: z.string().max(8),
   grams: z.number().positive().max(5000),
@@ -25,6 +29,9 @@ const mealSchema = z.object({
   // 从套餐库抽/加入的餐单带套餐名，客户端按套餐显示三种菜名；
   // 旧餐单与手动拼的餐单无此字段。
   comboName: z.string().max(60).optional(),
+  // 引用的我的套餐 id：套餐改名/改量/改餐次后靠 id 对回去同步，
+  // 套餐删了靠 id 认出旧餐单重新安排（2026-12-28 用户定硬规则）。
+  comboId: z.number().int().positive().optional(),
   items: z.array(mealItemSchema).min(1).max(12),
   kcal: z.number().min(0).max(20000),
   protein: z.number(),
@@ -95,6 +102,9 @@ const comboItemSchema = z.object({
   // name 是匹配到的食材库食材，label 保留客户写的菜名，显示与
   // 自动配图都按 label，不把菜名改成光食材名。
   label: z.string().trim().min(1).max(30).optional(),
+  // 原文写的具体量（1根 / 1个 / 半个）：显示时跟在菜名后，
+  // 所有联动处与我的套餐逐字一致；没写个数时按克数显示。
+  qty: z.string().trim().min(1).max(12).optional(),
   category: z.string().max(20),
   grams: z.number().positive().max(5000),
   kcal: z.number().min(0).max(20000),
@@ -1852,12 +1862,13 @@ function autoImageKeyForCombo(combo: Combo): string | null {
   return best ? (best as { key: string }).key : null;
 }
 
-function itemFromFood(food: Food, grams: number, label?: string): ComboItem {
+function itemFromFood(food: Food, grams: number, label?: string, qty?: string): ComboItem {
   const ratio = grams / food.grams;
   return {
     foodId: food.id,
     name: food.name,
     ...(label && label !== food.name ? { label } : {}),
+    ...(qty ? { qty } : {}),
     category: food.category,
     grams: Math.round(grams),
     kcal: Math.round(food.kcal * ratio),
@@ -3881,7 +3892,10 @@ async function syncPortion211V1(
     const grams = normalizePortionGrams(raw, settings, combo.mealType, false);
     const items = baseItems.map((item, i) => {
       const food = raw[i]?.food;
-      return food ? { ...itemFromFood(food, grams[i] ?? item.grams), state: item.state } : item;
+      const nextGrams = grams[i] ?? item.grams;
+      return food
+        ? { ...itemFromFood(food, nextGrams, item.label, nextGrams === item.grams ? item.qty : undefined), state: item.state }
+        : item;
     });
     if (comboItemSignature(items) === comboItemSignature(combo.items)) continue;
     await db
@@ -3898,7 +3912,7 @@ async function syncPortion211V1(
       raw.push({ food, grams: item.grams });
     }
     const items = mealItemsFromPortions(raw, settings, meal.mealType, false);
-    return { mealType: meal.mealType, comboName: meal.comboName, items, ...totalsOf(items) };
+    return { ...meal, items, ...totalsOf(items) };
   };
   let nextWeek = week;
   if (week) {
@@ -3973,7 +3987,7 @@ async function syncCalorieFillV1(
       raw.push({ food, grams: item.grams });
     }
     const filled = mealItemsFromPortions(raw, settings, meal.mealType, true);
-    return { mealType: meal.mealType, comboName: meal.comboName, items: filled, ...totalsOf(filled) };
+    return { ...meal, items: filled, ...totalsOf(filled) };
   };
   let nextWeek = week;
   if (week) {
@@ -4241,6 +4255,8 @@ function comboToMeal(combo: Combo, foods: Food[], _settings: Settings): Meal | n
     items.push({
       foodId: food.id,
       name: item.name,
+      ...(item.label ? { label: item.label } : {}),
+      ...(item.qty ? { qty: item.qty } : {}),
       category: item.category,
       emoji: food.emoji,
       grams: item.grams,
@@ -4251,7 +4267,13 @@ function comboToMeal(combo: Combo, foods: Food[], _settings: Settings): Meal | n
       fiber: item.fiber,
     });
   }
-  return { mealType: combo.mealType, comboName: combo.name, items, ...totalsOf(items) };
+  return {
+    mealType: combo.mealType,
+    comboName: combo.name,
+    ...(combo.id > 0 ? { comboId: combo.id } : {}),
+    items,
+    ...totalsOf(items),
+  };
 }
 
 function comboEligible(combo: Combo, foods: Food[], settings: Settings, _usage: Map<number, number>): boolean {
@@ -4276,6 +4298,197 @@ function comboEligible(combo: Combo, foods: Food[], settings: Settings, _usage: 
     if (food.tags.some((t) => settings.excludeTags.includes(t))) return false;
     return true;
   });
+}
+
+/**
+ * 联动硬规则（2026-12-28 用户定）：我的套餐有变动，前面联动的
+ * 都要改。新增/删除/调整（菜名、量、热量、图片、餐次）后，
+ * 今日、一周、换一换、买菜清单立即按当前我的套餐重算；
+ * 已安排的餐引用已删/已改套餐时同步更新或重新安排，不留旧
+ * 数据；套餐为空下游为空（没有就没有，不拿系统内容凑）。
+ * 抽一顿/冰箱直接读当前套餐列表，天然联动；这里管已排餐单。
+ * 手动加进今日的餐（无套餐引用）是用户当顿的决定，不动；
+ * 从食谱页加入的餐引用食谱，食谱还在就不动、删了才重排。
+ */
+interface PlanSyncInput {
+  foods: Food[];
+  settings: Settings;
+  pool: Combo[];
+  week: Week | null;
+  today: Today | null;
+  monday: string | null;
+  recipesImported: boolean;
+  removedRecipeIds: Set<string>;
+}
+
+function reconcilePlans(input: PlanSyncInput): {
+  week: Week | null;
+  today: Today | null;
+  missing: string | null;
+  changed: boolean;
+} {
+  const { foods, settings, pool } = input;
+  const before = JSON.stringify({ week: input.week, today: input.today });
+  let missing: string | null = null;
+
+  const isRecipeMeal = (meal: Meal): boolean => {
+    if (meal.comboId !== undefined || !meal.comboName || !input.recipesImported) return false;
+    const def = RECIPES.find((d) => d[1] === meal.comboName && d[2] === meal.mealType);
+    return def !== undefined && !input.removedRecipeIds.has(def[0]);
+  };
+
+  // 一餐对回当前套餐：对得上就整顿换成套餐现值（菜名/量/热量
+  // 逐字一致）；对不上（已删、改了餐次、食材不可用）就从当前
+  // 套餐里重抽这一餐，没有可用套餐就空着并明说缺哪餐。
+  const reconcileMeal = (
+    meal: Meal,
+    dayMeals: Meal[],
+    usage: Map<number, number>,
+  ): Meal | null => {
+    if (!meal.comboName && meal.comboId === undefined) return meal;
+    const combo =
+      (meal.comboId !== undefined ? pool.find((c) => c.id === meal.comboId) : undefined) ??
+      (meal.comboId === undefined
+        ? pool.find((c) => c.mealType === meal.mealType && c.name === meal.comboName)
+        : undefined);
+    if (combo && combo.mealType === meal.mealType) {
+      const synced = comboToMeal(combo, foods, settings);
+      if (synced) return synced;
+    } else if (!combo && isRecipeMeal(meal)) {
+      return meal;
+    }
+    const avoidComboNames = new Set(
+      dayMeals
+        .filter((m) => m !== meal && m.comboName)
+        .map((m) => m.comboName as string),
+    );
+    const drawn = drawMeal(foods, settings, meal.mealType, usage, [], pool, "", false, {
+      avoidComboNames,
+    });
+    if (!drawn.meal && !missing) missing = drawn.missing;
+    return drawn.meal;
+  };
+
+  const reconcileDayMeals = (meals: Meal[], usage: Map<number, number>): Meal[] => {
+    const out: Meal[] = [];
+    for (const meal of meals) {
+      const next = reconcileMeal(meal, meals, usage);
+      if (next) out.push(next);
+    }
+    // 缺的餐次补上：套餐新增后，之前空着的早/午/晚立即有餐；
+    // 这一餐没有可用套餐就空着（没有就没有）。
+    for (const mealType of mealTypesFor(settings)) {
+      if (out.some((m) => m.mealType === mealType)) continue;
+      const avoidComboNames = new Set(
+        out.filter((m) => m.comboName).map((m) => m.comboName as string),
+      );
+      const drawn = drawMeal(foods, settings, mealType, usage, [], pool, "", false, {
+        avoidComboNames,
+      });
+      if (drawn.meal) out.push(drawn.meal);
+      else if (!missing) missing = drawn.missing;
+    }
+    return sortMeals(out);
+  };
+
+  // 一周：套餐为空时整周清空；有套餐但周计划不存在（此前池子
+  // 空/生成失败）时建骨架逐餐填，能填哪餐填哪餐。
+  let week: Week | null = input.week;
+  if (pool.length === 0) {
+    const hasComboMeal = week?.days.some((d) =>
+      d.meals.some((m) => m.comboName || m.comboId !== undefined),
+    );
+    if (week && hasComboMeal) {
+      const days = week.days.map((day) =>
+        buildDay(
+          day.dayLabel,
+          day.meals.filter((m) => !m.comboName && m.comboId === undefined),
+        ),
+      );
+      week = days.some((d) => d.meals.length > 0)
+        ? { generatedAt: week.generatedAt, days }
+        : null;
+    }
+  } else {
+    if (!week) {
+      week = {
+        generatedAt: new Date().toISOString(),
+        days: DAY_LABELS.map((label) => buildDay(label, [])),
+      };
+    }
+    const usage = usageFromWeek(week);
+    const days = week.days.map((day) =>
+      buildDay(day.dayLabel, reconcileDayMeals(day.meals, usage)),
+    );
+    week = days.some((d) => d.meals.length > 0)
+      ? { generatedAt: week.generatedAt, days }
+      : null;
+  }
+
+  // 今日：与本周某天同一份餐单时直接跟随一周那天，避免两边
+  // 重抽出不同的餐；独立餐单（手动改过）单独对回套餐。
+  let today: Today | null = input.today;
+  if (today) {
+    const dayIndex =
+      input.monday !== null
+        ? Math.round(
+            (Date.parse(`${today.date}T00:00:00Z`) -
+              Date.parse(`${input.monday}T00:00:00Z`)) /
+              86400000,
+          )
+        : -1;
+    const weekDay =
+      dayIndex >= 0 && dayIndex < 7 ? input.week?.days[dayIndex] : undefined;
+    const sameAsWeekDay =
+      weekDay !== undefined &&
+      JSON.stringify(weekDay.meals) === JSON.stringify(today.meals);
+    if (sameAsWeekDay || today.meals.length === 0) {
+      const meals = week?.days[dayIndex]?.meals ?? [];
+      today = { date: today.date, meals };
+    } else if (pool.length === 0) {
+      today = {
+        date: today.date,
+        meals: today.meals.filter((m) => !m.comboName && m.comboId === undefined),
+      };
+    } else {
+      today = {
+        date: today.date,
+        meals: reconcileDayMeals(today.meals, usageFromWeek(week)),
+      };
+    }
+  }
+
+  const changed = JSON.stringify({ week, today }) !== before;
+  return { week, today, missing, changed };
+}
+
+/** 套餐增删改后立即联动已排餐单并落盘（今日/一周/买菜清单）。 */
+async function syncPlansAfterComboChange(ctx: Ctx): Promise<void> {
+  const [foods, settings, combosAll, systemImport, week, today, monday, removedRecipeIds] =
+    await Promise.all([
+      loadFoods(ctx),
+      loadSettings(ctx),
+      loadCombos(ctx),
+      loadSystemImport(ctx),
+      loadWeek(ctx),
+      loadToday(ctx),
+      kvGet(ctx, "week_monday"),
+      loadRemovedRecipeIds(ctx),
+    ]);
+  const result = reconcilePlans({
+    foods,
+    settings,
+    pool: visibleCombos(combosAll, systemImport),
+    week,
+    today,
+    monday,
+    recipesImported: systemImport.recipes,
+    removedRecipeIds,
+  });
+  if (!result.changed) return;
+  await kvSet(ctx, "week", result.week ? JSON.stringify(result.week) : "");
+  if (result.today) await kvSet(ctx, "today", JSON.stringify(result.today));
+  await kvSet(ctx, "shopping_checked", JSON.stringify([]));
 }
 
 async function loadWeight(ctx: Ctx): Promise<WeightState> {
@@ -4594,6 +4807,31 @@ async function ensureState(
     }
     await kvSet(ctx, "exact_combo_v1", "1");
   }
+  // 联动硬规则（2026-12-28 用户定）：每次打开都把已排今日/一周
+  // 对回当前我的套餐——改过的同步现值，删掉的重新安排，缺的
+  // 餐次有套餐就补上，套餐为空下游为空。不留旧数据。
+  {
+    const reconciled = reconcilePlans({
+      foods,
+      settings,
+      pool: visibleCombos(combosAll, systemImport),
+      week,
+      today,
+      monday,
+      recipesImported: systemImport.recipes,
+      removedRecipeIds: await loadRemovedRecipeIds(ctx),
+    });
+    if (reconciled.changed) {
+      week = reconciled.week;
+      today = reconciled.today;
+      await kvSet(ctx, "week", week ? JSON.stringify(week) : "");
+      if (today) await kvSet(ctx, "today", JSON.stringify(today));
+      await kvSet(ctx, "shopping_checked", JSON.stringify([]));
+    }
+    if (!missing && reconciled.missing && visibleCombos(combosAll, systemImport).length > 0) {
+      missing = reconciled.missing;
+    }
+  }
   const removedComboCount = (await loadRemovedCombos(ctx)).length;
   return {
     foods, settings, week, today, missing,
@@ -4649,11 +4887,13 @@ const MEAL_LABEL_ZH: Record<MealType, string> = {
 };
 
 /** One serving of a library food as a meal item, optionally at other grams. */
-function mealItemFromFood(food: Food, grams: number = food.grams): MealItem {
+function mealItemFromFood(food: Food, grams: number = food.grams, label?: string, qty?: string): MealItem {
   const ratio = food.grams > 0 ? grams / food.grams : 1;
   return {
     foodId: food.id,
     name: food.name,
+    ...(label && label !== food.name ? { label } : {}),
+    ...(qty ? { qty } : {}),
     category: food.category,
     emoji: food.emoji,
     grams: Math.round(grams),
@@ -4738,6 +4978,37 @@ function normalizeMealWords(text: string): string {
     .replace(/(早|午|晚|加)\s+餐/g, "$1餐")
     .replace(/运\s+动/g, "运动")
     .replace(/注\s*[:：]/g, "注：");
+}
+
+/** 个数说法写回人话：0.5个 -> 半个，1.5个 -> 1个半，2根 -> 2根。 */
+function formatCountQty(n: number, unit: string): string {
+  if (n === 0.5) return `半${unit}`;
+  if (Number.isInteger(n)) return `${n}${unit}`;
+  const whole = Math.floor(n);
+  if (n - whole === 0.5 && whole >= 1) return `${whole}${unit}半`;
+  return `${n}${unit}`;
+}
+
+/** 整样食物按克数推的具体量（与客户端显示同口径）：鸡蛋50g=1个、
+ * 玉米/黄瓜150g=1根、土豆90g=半个、去皮鸡腿130g=1根。 */
+function derivedCountQty(item: { name: string; label?: string; grams: number }): string | undefined {
+  const label = item.label ?? "";
+  const rules: { ok: boolean; unitGrams: number; unit: string }[] = [
+    { ok: item.name === "鸡蛋" && (label === "" || /^(煮鸡蛋|水煮蛋|蒸蛋|煮蛋|鸡蛋)$/.test(label)), unitGrams: 50, unit: "个" },
+    { ok: item.name === "玉米" && (label === "" || /^(煮玉米|蒸玉米|玉米)$/.test(label)), unitGrams: 150, unit: "根" },
+    { ok: item.name === "黄瓜" && (label === "" || /^(水果黄瓜|黄瓜)$/.test(label)), unitGrams: 150, unit: "根" },
+    { ok: item.name === "土豆" && (label === "" || /^(蒸土豆|煮土豆|土豆)$/.test(label)), unitGrams: 180, unit: "个" },
+    { ok: (item.name === "红薯" || item.name === "紫薯") && (label === "" || /^(蒸红薯|蒸紫薯|红薯|紫薯)$/.test(label)), unitGrams: 150, unit: "个" },
+    { ok: item.name === "鸡腿肉（去皮）" && (label === "" || /^(去皮鸡腿|鸡腿)$/.test(label)), unitGrams: 130, unit: "根" },
+  ];
+  for (const rule of rules) {
+    if (!rule.ok) continue;
+    const count = item.grams / rule.unitGrams;
+    if (count >= 0.5 && Math.abs(count * 2 - Math.round(count * 2)) < 0.01) {
+      return formatCountQty(Math.round(count * 2) / 2, rule.unit);
+    }
+  }
+  return undefined;
 }
 
 /** 把一段食材文字拆成套餐食材：按 +、顿号、逗号、空格分样，
@@ -4826,7 +5097,10 @@ function parseComboTextItems(
       const food = existing.foodId !== null ? foods.find((f) => f.id === existing.foodId) : undefined;
       const totalGrams = Math.min(2000, existing.grams + grams);
       if (food) Object.assign(existing, itemFromFood(food, totalGrams, existing.label));
-      else existing.grams = totalGrams;
+      else {
+        existing.grams = totalGrams;
+        delete existing.qty;
+      }
       return;
     }
     if (items.length >= 12) {
@@ -4890,6 +5164,7 @@ function parseComboTextItems(
       unmatched.push(part);
       pushItem({
         foodId: null, name: namePart, category: "未匹配",
+        ...(countMatch ? { qty: formatCountQty(Number(countMatch[1]), countMatch[2] ?? "个") } : {}),
         grams: gramMatch ? Number(gramMatch[1]) : bareMatch ? Number(bareMatch[1]) : 100,
         kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, state: "normal",
       });
@@ -4910,8 +5185,14 @@ function parseComboTextItems(
     }
     if (!(grams > 0)) grams = food.grams;
     // label 保留原文菜名（凉拌鸡丝/清炒绿豆芽/去皮鸡腿），
-    // name 是匹配到的食材，显示与配图按菜名来。
-    pushItem(itemFromFood(food, Math.min(2000, grams), namePart));
+    // name 是匹配到的食材，显示与配图按菜名来；原文写了个数
+    // （1根/1个/半个）就把具体量存下来，显示逐字带量。
+    const qty = countMatch
+      ? formatCountQty(Number(countMatch[1]), countMatch[2] ?? "个")
+      : handMatch
+        ? formatCountQty(Number(handMatch[1]), handMatch[2] ?? "拳")
+        : undefined;
+    pushItem(itemFromFood(food, Math.min(2000, grams), namePart, qty));
   }
   return { items, unmatched, suggestedName };
 }
@@ -5133,7 +5414,31 @@ const stateResponse = z.object({
   weight: weightSchema,
   appearance: z.enum(["aurora", "cream", "plain"]),
   fridge: z.array(z.string()),
+  feedback: z.array(
+    z.object({ id: z.number(), text: z.string(), createdAt: z.string() }),
+  ),
 });
+
+type FeedbackItem = { id: number; text: string; createdAt: string };
+
+async function loadFeedback(ctx: Ctx): Promise<FeedbackItem[]> {
+  const raw = await kvGet(ctx, "feedback_items");
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is FeedbackItem =>
+        typeof x === "object" &&
+        x !== null &&
+        typeof (x as FeedbackItem).id === "number" &&
+        typeof (x as FeedbackItem).text === "string" &&
+        typeof (x as FeedbackItem).createdAt === "string",
+    );
+  } catch {
+    return [];
+  }
+}
 
 export const Actions = {
   getState: defineAction({
@@ -5197,6 +5502,7 @@ export const Actions = {
         weight: await loadWeight(ctx),
         appearance,
         fridge,
+        feedback: await loadFeedback(ctx),
       };
     },
   }),
@@ -5417,26 +5723,44 @@ export const Actions = {
     response: z.object({ ok: z.boolean(), missing: z.string().nullable() }),
     async handler(ctx, args) {
       const state = await ensureState(ctx, args.date, args.weekdayIndex);
-      // 抽完可能隔了很久才存：食材被删/停用或营养改过时，按库里
-      // 现值重算再存，不把过期快照写进餐单。
-      const index = foodIndex(state.foods);
-      const items: MealItem[] = [];
-      for (const item of args.meal.items) {
-        const food = index.byId.get(item.foodId) ?? index.byName.get(item.name);
-        if (!food) {
-          return { ok: false, missing: `「${item.name}」已不在食材库，这顿先重新抽一次再存。` };
-        }
-        if (!food.enabled) {
-          return { ok: false, missing: `「${food.name}」已停用，这顿先重新抽一次再存。` };
-        }
-        items.push(mealItemFromFood(food, item.grams));
+      // 抽完可能隔了很久才存：套餐改过就存套餐现值，套餐删了
+      // 就明说重新抽，不把过期快照写进餐单（联动硬规则）。
+      const currentCombo =
+        (args.meal.comboId !== undefined
+          ? state.combos.find((c) => c.id === args.meal.comboId)
+          : undefined) ??
+        (args.meal.comboId === undefined && args.meal.comboName
+          ? state.combos.find(
+              (c) => c.mealType === args.meal.mealType && c.name === args.meal.comboName,
+            )
+          : undefined);
+      if (args.meal.comboId !== undefined && !currentCombo) {
+        return { ok: false, missing: "这套套餐已经删了，这顿先重新抽一次再存。" };
       }
-      args.meal = {
-        mealType: args.meal.mealType,
-        comboName: args.meal.comboName,
-        items,
-        ...totalsOf(items),
-      };
+      if (currentCombo) {
+        if (currentCombo.mealType !== args.meal.mealType) {
+          return { ok: false, missing: "这套套餐已经改了餐次，这顿先重新抽一次再存。" };
+        }
+        const synced = comboToMeal(currentCombo, state.foods, state.settings);
+        if (!synced) {
+          return { ok: false, missing: "这套套餐暂时不可用，这顿先重新抽一次再存。" };
+        }
+        args.meal = synced;
+      } else {
+        const index = foodIndex(state.foods);
+        const items: MealItem[] = [];
+        for (const item of args.meal.items) {
+          const food = index.byId.get(item.foodId) ?? index.byName.get(item.name);
+          if (!food) {
+            return { ok: false, missing: `「${item.name}」已不在食材库，这顿先重新抽一次再存。` };
+          }
+          if (!food.enabled) {
+            return { ok: false, missing: `「${food.name}」已停用，这顿先重新抽一次再存。` };
+          }
+          items.push(mealItemFromFood(food, item.grams, item.label, item.qty));
+        }
+        args.meal = { ...args.meal, items, ...totalsOf(items) };
+      }
       if (args.target === "today") {
         const base = state.today?.meals ?? [];
         const meals = base.some((m) => m.mealType === args.meal.mealType)
@@ -5501,6 +5825,7 @@ export const Actions = {
         })
         .returning({ id: schema.foods.id });
       if (!inserted) throw new Error("添加失败，再试一次");
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { id: inserted.id };
     },
@@ -5533,6 +5858,7 @@ export const Actions = {
           }
         }
       }
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -5548,6 +5874,7 @@ export const Actions = {
         .update(schema.foods)
         .set({ enabled: args.enabled ? 1 : 0 })
         .where(eq(schema.foods.id, args.id));
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -5606,6 +5933,7 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await db.update(schema.foods).set({ preference: args.preference }).where(eq(schema.foods.id, args.id));
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -5670,7 +5998,7 @@ export const Actions = {
       for (const combo of await loadCombos(ctx)) {
         if (!combo.items.some((i) => i.foodId === args.id)) continue;
         const items = combo.items.map((i) =>
-          i.foodId === args.id ? { ...itemFromFood(updated, i.grams), state: i.state } : i,
+          i.foodId === args.id ? { ...itemFromFood(updated, i.grams, i.label, i.qty), state: i.state } : i,
         );
         await db
           .update(schema.combos)
@@ -5680,9 +6008,9 @@ export const Actions = {
       const fixMeal = (meal: Meal): Meal => {
         if (!meal.items.some((i) => i.foodId === args.id)) return meal;
         const items = meal.items.map((i) =>
-          i.foodId === args.id ? mealItemFromFood(updated, i.grams) : i,
+          i.foodId === args.id ? mealItemFromFood(updated, i.grams, i.label, i.qty) : i,
         );
-        return { mealType: meal.mealType, comboName: meal.comboName, items, ...totalsOf(items) };
+        return { ...meal, items, ...totalsOf(items) };
       };
       const week = await loadWeek(ctx);
       if (week) {
@@ -5720,6 +6048,7 @@ export const Actions = {
           }
         }
       }
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -5810,6 +6139,7 @@ export const Actions = {
       const items = [...combo.items, itemFromFood(food, food.grams)];
       const db = ctx.db<typeof schema>();
       await db.update(schema.combos).set({ items: JSON.stringify(items) }).where(eq(schema.combos.id, combo.id));
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true, message: `已把${food.name}加入套餐「${combo.name}」` };
     },
@@ -5943,7 +6273,7 @@ export const Actions = {
         const items = draft.items.map((i) => {
           const food =
             (i.foodId !== null ? index.byId.get(i.foodId) : undefined) ?? index.byName.get(i.name);
-          if (food) return { ...itemFromFood(food, i.grams, i.label), state: i.state };
+          if (food) return { ...itemFromFood(food, i.grams, i.label, i.qty), state: i.state };
           const category = normalizeCategory(i.category);
           return { ...i, category: isMiscBean(i.name) && category === "蛋白质" ? "主食" : category };
         });
@@ -5960,6 +6290,7 @@ export const Actions = {
         });
         imported++;
       }
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return {
         ok: imported > 0,
@@ -6001,6 +6332,7 @@ export const Actions = {
         await kvSet(ctx, "system_combos_imported", "1");
         parts.push(`系统套餐 ${state.systemComboTotal} 套`);
       }
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return {
         ok: true,
@@ -6028,18 +6360,39 @@ export const Actions = {
       // 未匹配的保留原样（热量未计，列表会标不可用）。
       const foods = await loadFoods(ctx);
       const index = foodIndex(foods);
+      // 改了克数却带着旧的具体量（鸡蛋50g改100g还写1个）时
+      // 旧量作废，按新克数显示，不留旧量。
+      const existingCombo =
+        args.id !== null
+          ? (await loadCombos(ctx)).find((c) => c.id === args.id)
+          : undefined;
       const items = args.items.map((i) => {
         const food =
           (i.foodId !== null ? index.byId.get(i.foodId) : undefined) ?? index.byName.get(i.name);
-        if (food) return { ...itemFromFood(food, i.grams, i.label), state: i.state };
+        const old = existingCombo?.items.find(
+          (o) => o.foodId === i.foodId && o.label === i.label && o.name === i.name,
+        );
+        const qty =
+          old &&
+          old.grams !== i.grams &&
+          (old.qty === i.qty || derivedCountQty(old) === i.qty)
+            ? undefined
+            : i.qty;
+        if (food) return { ...itemFromFood(food, i.grams, i.label, qty), state: i.state };
         const category = normalizeCategory(i.category);
-        return { ...i, category: isMiscBean(i.name) && category === "蛋白质" ? "主食" : category };
+        const { qty: _droppedQty, ...rest } = i;
+        return {
+          ...rest,
+          ...(qty ? { qty } : {}),
+          category: isMiscBean(i.name) && category === "蛋白质" ? "主食" : category,
+        };
       });
       if (args.id !== null) {
         await db.update(schema.combos)
           .set({ name: cleanComboName(args.name) || args.name, source: args.source, mealType: args.mealType, items: JSON.stringify(items) })
           .where(eq(schema.combos.id, args.id));
-        ctx.invalidateQueries();
+        await syncPlansAfterComboChange(ctx);
+      ctx.invalidateQueries();
         return { id: args.id };
       }
       const [inserted] = await db.insert(schema.combos).values({
@@ -6047,6 +6400,7 @@ export const Actions = {
         items: JSON.stringify(items), isPreset: 0,
       }).returning({ id: schema.combos.id });
       if (!inserted) throw new Error("保存套餐失败，再试一次");
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { id: inserted.id };
     },
@@ -6065,11 +6419,13 @@ export const Actions = {
       }
       if (combo.isPreset) {
         await removePresetCombos(ctx, [combo]);
-        ctx.invalidateQueries();
+        await syncPlansAfterComboChange(ctx);
+      ctx.invalidateQueries();
         return { ok: true, message: `系统套餐「${combo.name}」已删除，不会再回来，可在套餐页恢复` };
       }
       const db = ctx.db<typeof schema>();
       await db.delete(schema.combos).where(eq(schema.combos.id, args.id));
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true, message: "套餐已删除" };
     },
@@ -6094,6 +6450,7 @@ export const Actions = {
         (c) => c.isPreset && c.name === def[1] && c.mealType === def[2],
       );
       const removedCombos = await removePresetCombos(ctx, matching);
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return {
         ok: true,
@@ -6123,6 +6480,7 @@ export const Actions = {
         (c) => c.isPreset && recipeKeys.has(systemComboKey(c.mealType, c.name)),
       );
       const removedCombos = await removePresetCombos(ctx, matching);
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return {
         ok: true,
@@ -6141,6 +6499,7 @@ export const Actions = {
       }
       const combos = await loadCombos(ctx);
       const removed = await removePresetCombos(ctx, combos);
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return {
         ok: true,
@@ -6169,6 +6528,7 @@ export const Actions = {
         ctx,
         (s) => s.name === def[1] && s.mealType === def[2],
       );
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       if (!wasRemoved && restoredCombos === 0) {
         return { ok: false, message: `「${def[1]}」不在已删除里` };
@@ -6195,6 +6555,7 @@ export const Actions = {
         ctx,
         (s) => s.name === args.name && s.mealType === args.mealType,
       );
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return restored > 0
         ? { ok: true, message: `系统套餐「${args.name}」已恢复` }
@@ -6222,7 +6583,8 @@ export const Actions = {
         const restoredCombos = await restoreRemovedCombos(ctx, (s) =>
           recipeKeys.has(systemComboKey(s.mealType, s.name)),
         );
-        ctx.invalidateQueries();
+        await syncPlansAfterComboChange(ctx);
+      ctx.invalidateQueries();
         return {
           ok: true,
           message:
@@ -6232,6 +6594,7 @@ export const Actions = {
         };
       }
       const restored = await restoreRemovedCombos(ctx, () => true);
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return {
         ok: true,
@@ -6381,6 +6744,7 @@ export const Actions = {
         name: def[1], source: "食谱收藏", mealType: def[2],
         items: JSON.stringify(items), isPreset: 0,
       });
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true, exists: false, message: `已收藏「${def[1]}」到我的套餐，可划掉替换混搭` };
     },
@@ -6403,6 +6767,7 @@ export const Actions = {
         await db.update(schema.foods).set({ enabled: 1 }).where(eq(schema.foods.id, item.foodId));
         count++;
       }
+      await syncPlansAfterComboChange(ctx);
       ctx.invalidateQueries();
       return { ok: true, count };
     },
@@ -6526,6 +6891,42 @@ export const Actions = {
       }
       ctx.invalidateQueries();
       return { ok: true, goalKg };
+    },
+  }),
+
+  submitFeedback: defineAction({
+    description: "Saves a help-and-feedback note the user wrote on the 我的 page so it stays listed there.",
+    request: z.object({ text: z.string().trim().min(1).max(500) }),
+    response: z.object({
+      feedback: z.array(
+        z.object({ id: z.number(), text: z.string(), createdAt: z.string() }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const items = await loadFeedback(ctx);
+      const next = [
+        { id: Date.now(), text: args.text, createdAt: new Date().toISOString() },
+        ...items,
+      ].slice(0, 50);
+      await kvSet(ctx, "feedback_items", JSON.stringify(next));
+      ctx.invalidateQueries();
+      return { feedback: next };
+    },
+  }),
+
+  deleteFeedback: defineAction({
+    description: "Deletes one saved help-and-feedback note by id.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({
+      feedback: z.array(
+        z.object({ id: z.number(), text: z.string(), createdAt: z.string() }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const next = (await loadFeedback(ctx)).filter((x) => x.id !== args.id);
+      await kvSet(ctx, "feedback_items", JSON.stringify(next));
+      ctx.invalidateQueries();
+      return { feedback: next };
     },
   }),
 

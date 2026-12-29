@@ -291,15 +291,6 @@ function shortItemName(name: string): string {
   return SHORT_FOOD_NAME[name] ?? name.replace(/（[^）]*）/g, "").trim();
 }
 
-/** 本周菜单每餐只露主蛋白食材简称（旧显示）：蛋白质区里蛋白最高的一样，
- * 没有蛋白质区食材时退到全餐蛋白最高的一样。 */
-function mealMainProteinName(meal: Meal): string {
-  const proteinItems = meal.items.filter((i) => zoneOf(i.category) === "蛋白质");
-  const pool = proteinItems.length > 0 ? proteinItems : meal.items;
-  const main = [...pool].sort((a, b) => b.protein - a.protein)[0];
-  return main ? shortItemName(main.name) : "";
-}
-
 /** 主食在菜名里可能出现的写法（燕麦片→燕麦、糙米饭→糙米、全麦馒头→馒头）。 */
 function stapleVariants(name: string): string[] {
   const short = shortItemName(name);
@@ -329,84 +320,6 @@ function dishNameWithoutStaple(name: string, stapleName: string | null): string 
   dish = dish.replace(/^[配和与、·\s]+/, "").replace(/[配拌和与、·\s]+$/, "").trim();
   if (!/[炒拌]$/.test(original) && /[炒拌]$/.test(dish) && dish.length > 2) dish = dish.slice(0, -1);
   return dish;
-}
-
-/** 对不上食谱/套餐的混搭餐：按实际食材拼成品菜名（蔬菜在前、蛋白在后，
- * 酸奶水果拼成碗、奶饮水果拼成饮品名），不只露主蛋白一样。 */
-function composedDishName(items: Meal["items"]): string {
-  if (items.length === 0) return "";
-  if (items.length === 1) return shortItemName(items[0]?.name ?? "");
-  const fruits = items.filter((i) => FRUIT_NAMES.has(i.name));
-  const fruitNames = fruits.map((i) => shortItemName(i.name)).join("");
-  if (fruits.length > 0 && items.some((i) => i.name.includes("酸奶"))) {
-    const rest = items
-      .filter((i) => !i.name.includes("酸奶") && !FRUIT_NAMES.has(i.name))
-      .map((i) => shortItemName(i.name))
-      .join("");
-    return `${fruitNames}酸奶碗${rest}`;
-  }
-  const drink = items.find((i) => /牛奶|豆浆|燕麦奶|蛋白粉/.test(i.name));
-  if (drink && fruits.length > 0 && items.length === 2) {
-    return `${fruitNames}${shortItemName(drink.name)}`;
-  }
-  const rank = (item: Meal["items"][number]): number => {
-    const zone = zoneOf(item.category);
-    return zone === "蔬菜" ? 0 : zone === "蛋白质" ? 1 : 2;
-  };
-  const names = [...items].sort((a, b) => rank(a) - rank(b)).map((i) => shortItemName(i.name));
-  return [...new Set(names)].join("");
-}
-
-type MealDishLabel = { dish: string; staple: string | null };
-
-/**
- * 一餐的显示名 = 成品菜名 + 主食。先按食材集合对我的套餐/食谱库，
- * 对上就用那道菜的名字；对不上按非主食食材拼菜名。主食取主食区里
- * 热量最高的一样，没有主食（低碳/加餐）就只显示菜名。
- */
-function mealDishLabel(meal: Meal, recipes: Recipe[] = [], combos: Combo[] = []): MealDishLabel {
-  const stapleItem =
-    meal.items.filter((i) => zoneOf(i.category) === "主食").sort((a, b) => b.kcal - a.kcal)[0] ?? null;
-  const dishItems = meal.items.filter((i) => i !== stapleItem);
-  const staple = stapleItem ? shortItemName(stapleItem.name) : null;
-  const mealNames = new Set(meal.items.map((i) => i.name));
-  const dishNames = new Set(dishItems.map((i) => i.name));
-  const sameSet = (names: string[], set: Set<string>): boolean =>
-    names.length === set.size && names.every((n) => set.has(n));
-  const combo = combos.find(
-    (c) =>
-      c.mealType === meal.mealType &&
-      sameSet(c.items.filter((i) => i.state === "normal").map((i) => i.name), mealNames),
-  );
-  if (combo) {
-    const dish = dishNameWithoutStaple(combo.name, stapleItem?.name ?? null);
-    if (dish) return { dish, staple };
-  }
-  const recipe =
-    recipes.find(
-      (r) =>
-        r.mealType === meal.mealType &&
-        sameSet([...r.dishItems, ...(r.staple ? [r.staple] : [])].map((i) => i.name), mealNames),
-    ) ??
-    recipes.find(
-      (r) =>
-        r.mealType === meal.mealType &&
-        sameSet(r.dishItems.map((i) => i.name), dishNames) &&
-        // 菜食材对上但主食换了：菜名带三明治/拌面等主食形态时不用原名，改按食材拼。
-        (r.staple?.name === stapleItem?.name || !/三明治|拌面/.test(r.name)),
-    );
-  if (recipe) {
-    const dish = dishNameWithoutStaple(recipe.name, stapleItem?.name ?? recipe.staple?.name ?? null);
-    if (dish) return { dish, staple };
-  }
-  if (dishItems.length === 0) return { dish: composedDishName(meal.items), staple: null };
-  return { dish: composedDishName(dishItems), staple };
-}
-
-function mealDishText(meal: Meal, recipes: Recipe[] = [], combos: Combo[] = []): string {
-  if (meal.comboName) return mealPairingText(meal, combos, recipes);
-  const label = mealDishLabel(meal, recipes, combos);
-  return label.staple ? `${label.dish} + ${label.staple}` : label.dish;
 }
 
 /**
@@ -483,6 +396,218 @@ function mealDishRows(
     { slot: "蔬果", items: sideItems },
   ].filter((g) => g.items.length > 0);
   return groups.map((g, i) => ({ name: parts[i] ?? g.slot, slot: g.slot, items: g.items }));
+}
+
+/**
+ * 套餐统一显示（2026-12-28 用户定，预览 qty3）：所有显示套餐
+ * 的地方同一格式——菜和量一行，菜名粗体、量小字灰色跟在菜名
+ * 后（煮玉米1根 + 煮鸡蛋1个 + 水果黄瓜1根、糙米饭60g +
+ * 凉拌鸡丝160g + 清炒绿豆芽250g），不重复显示第二遍。
+ * 量用个/根/半个/g 等真实单位：原文写了个数就照原文，没写
+ * 的按克数；整样食物（鸡蛋/玉米/黄瓜/土豆/鸡腿）克数正好
+ * 对得上个数时也写个数。联动处与我的套餐逐字一致：餐单先
+ * 对回当前套餐再取显示段，套餐改成「煮鸡蛋1个」，前面就
+ * 不能光显示「鸡蛋」或旧量。
+ */
+type DisplayPart = { name: string; qty: string };
+type QtyItem = { name: string; label?: string; qty?: string; grams: number };
+
+function formatCountQty(n: number, unit: string): string {
+  if (n === 0.5) return `半${unit}`;
+  if (Number.isInteger(n)) return `${n}${unit}`;
+  const whole = Math.floor(n);
+  if (n - whole === 0.5 && whole >= 1) return `${whole}${unit}半`;
+  return `${n}${unit}`;
+}
+
+/** 一样食物的具体量：存了原文个数就用原文；整样食物克数对得
+ * 上个数时写个数（鸡蛋50g=1个、玉米150g=1根、土豆90g=半个、
+ * 去皮鸡腿130g=1根）；成品菜（番茄炒鸡蛋）不拆个数，写克数。 */
+function qtyTextForItem(item: QtyItem, displayName = ""): string {
+  if (item.qty) return item.qty;
+  const label = item.label ?? "";
+  const whole = (pattern: RegExp): boolean =>
+    pattern.test(label) || pattern.test(displayName) || label === "";
+  const rules: { ok: boolean; unitGrams: number; unit: string }[] = [
+    {
+      ok: item.name === "鸡蛋" && whole(/^(煮鸡蛋|水煮蛋|蒸蛋|煮蛋|鸡蛋)$/),
+      unitGrams: 50,
+      unit: "个",
+    },
+    {
+      ok: item.name === "玉米" && whole(/^(煮玉米|蒸玉米|玉米)$/),
+      unitGrams: 150,
+      unit: "根",
+    },
+    {
+      ok: item.name === "黄瓜" && whole(/^(水果黄瓜|黄瓜)$/),
+      unitGrams: 150,
+      unit: "根",
+    },
+    {
+      ok: item.name === "土豆" && whole(/^(蒸土豆|煮土豆|土豆)$/),
+      unitGrams: 180,
+      unit: "个",
+    },
+    {
+      ok:
+        (item.name === "红薯" || item.name === "紫薯") &&
+        whole(/^(蒸红薯|蒸紫薯|红薯|紫薯)$/),
+      unitGrams: 150,
+      unit: "个",
+    },
+    {
+      ok: item.name === "鸡腿肉（去皮）" && whole(/^(去皮鸡腿|鸡腿)$/),
+      unitGrams: 130,
+      unit: "根",
+    },
+  ];
+  for (const rule of rules) {
+    if (!rule.ok) continue;
+    const count = item.grams / rule.unitGrams;
+    if (count >= 0.5 && Math.abs(count * 2 - Math.round(count * 2)) < 0.01) {
+      return formatCountQty(Math.round(count * 2) / 2, rule.unit);
+    }
+  }
+  return `${Math.round(item.grams)}g`;
+}
+
+function itemDisplayPart(item: QtyItem, name?: string): DisplayPart {
+  const displayName = name ?? item.label ?? shortItemName(item.name);
+  return { name: displayName, qty: qtyTextForItem(item, displayName) };
+}
+
+/** 一套套餐的显示段：客户上传的逐样写原菜名+量（套餐名里的
+ * 菜名段与食材对得上时用套餐名段，逐字一致；替换/划掉后对
+ * 不上的段不用旧名）；系统套餐/食谱收藏按主食+蛋白成品菜+
+ * 蔬果三段写，量为段内具体量。 */
+function comboDisplayParts(combo: Combo, recipes: Recipe[] = []): DisplayPart[] {
+  const active = combo.items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.state === "normal");
+  if (active.length === 0) return [{ name: cleanComboDisplayName(combo.name), qty: "" }];
+  const displayName = cleanComboDisplayName(combo.name);
+  const customerStyle =
+    !combo.isPreset &&
+    (displayName.includes("+") || active.some(({ item }) => item.label));
+  if (customerStyle || combo.mealType === "snack") {
+    const nameParts = displayName.includes("+")
+      ? displayName.split("+").map((p) => p.trim()).filter(Boolean)
+      : [];
+    return active.map(({ item, index }) => {
+      const part = nameParts[index];
+      const short = shortItemName(item.name);
+      const corresponds =
+        part !== undefined &&
+        (part === item.label ||
+          part === short ||
+          (item.label !== undefined && item.label.includes(part)) ||
+          part.includes(short));
+      return itemDisplayPart(item, corresponds ? part : undefined);
+    });
+  }
+  const pseudo: Meal = {
+    mealType: combo.mealType as MealType,
+    comboName: combo.name,
+    comboId: combo.id,
+    items: active.map(({ item }) => ({
+      foodId: item.foodId ?? 0,
+      name: item.name,
+      ...(item.label ? { label: item.label } : {}),
+      ...(item.qty ? { qty: item.qty } : {}),
+      category: item.category,
+      emoji: "",
+      grams: item.grams,
+      kcal: item.kcal,
+      protein: item.protein,
+      carbs: item.carbs,
+      fat: item.fat,
+      fiber: item.fiber,
+    })),
+    kcal: combo.kcal,
+    protein: combo.protein,
+    carbs: 0,
+    fat: 0,
+    fiber: 0,
+  };
+  return mealDishRows(pseudo, [combo], recipes).map((row) => ({
+    name: row.name,
+    qty:
+      row.items.length === 1 && row.items[0]
+        ? qtyTextForItem(row.items[0], row.name)
+        : `${Math.round(row.items.reduce((sum, i) => sum + i.grams, 0))}g`,
+  }));
+}
+
+/** 一餐的显示段：先对回当前我的套餐，显示与套餐卡逐字一致；
+ * 对不上（手动加的餐、食谱餐）按餐单本身的菜名+量写。 */
+function mealDisplayParts(
+  meal: Meal,
+  combos: Combo[] = [],
+  recipes: Recipe[] = [],
+): DisplayPart[] {
+  const combo =
+    (meal.comboId !== undefined
+      ? combos.find((c) => c.id === meal.comboId)
+      : undefined) ??
+    (meal.comboName
+      ? combos.find((c) => c.name === meal.comboName && c.mealType === meal.mealType)
+      : undefined);
+  if (combo) return comboDisplayParts(combo, recipes);
+  if (!meal.comboName || meal.items.some((i) => i.label)) {
+    return meal.items.map((item) => itemDisplayPart(item));
+  }
+  return mealDishRows(meal, combos, recipes).map((row) => ({
+    name: row.name,
+    qty:
+      row.items.length === 1 && row.items[0]
+        ? qtyTextForItem(row.items[0], row.name)
+        : `${Math.round(row.items.reduce((sum, i) => sum + i.grams, 0))}g`,
+  }));
+}
+
+function partsText(parts: DisplayPart[]): string {
+  return parts.map((p) => `${p.name}${p.qty}`).join(" + ");
+}
+
+function mealPartsText(meal: Meal, combos: Combo[] = [], recipes: Recipe[] = []): string {
+  return partsText(mealDisplayParts(meal, combos, recipes));
+}
+
+function comboPartsText(combo: Combo, recipes: Recipe[] = []): string {
+  return partsText(comboDisplayParts(combo, recipes));
+}
+
+/** 菜+量一行：菜名继承粗细，量小字灰色紧跟，加号灰色分隔。 */
+function ComboLine({
+  parts,
+  className = "",
+}: {
+  parts: DisplayPart[];
+  className?: string;
+}) {
+  return (
+    <span className={className}>
+      {parts.map((part, i) => (
+        <span key={`${part.name}-${i}`} className="whitespace-nowrap">
+          {i > 0 && (
+            <span className="font-normal" style={{ color: "#a1a1a6" }}>
+              {" + "}
+            </span>
+          )}
+          <span>{part.name}</span>
+          {part.qty && (
+            <span
+              className="font-normal tabular-nums"
+              style={{ color: "#a1a1a6", fontSize: "0.72em" }}
+            >
+              {part.qty}
+            </span>
+          )}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 function todayInfo(): { date: string; weekdayIndex: number; label: string } {
@@ -747,9 +872,12 @@ function exportRangeLabel(mondayKey: string): string {
 }
 
 function exportMealLines(ctx: CanvasRenderingContext2D, meal: Meal, maxWidth: number): string[] {
+  // 海报每餐只显示一遍：菜+量一行（与套餐卡逐字一致），
+  // 不再标题下重复一遍食材克数。
   ctx.font = exportFont(400, 27);
-  const text = meal.items.map((i) => `${i.name}${fmt(Math.round(i.grams))}g`).join(" · ");
-  return exportWrap(ctx, text, maxWidth);
+  void meal;
+  void maxWidth;
+  return [];
 }
 
 function buildWeekPoster(data: WeekExportData): HTMLCanvasElement {
@@ -759,7 +887,7 @@ function buildWeekPoster(data: WeekExportData): HTMLCanvasElement {
   const innerW = cardW - 64;
   const mealTitleLines = (meal: Meal): string[] => {
     measure.font = exportFont(600, 34);
-    return exportWrap(measure, mealDishText(meal, data.recipes, data.combos), innerW);
+    return exportWrap(measure, mealPartsText(meal, data.combos, data.recipes), innerW);
   };
   const mealBlockH = (meal: Meal) =>
     66 + mealTitleLines(meal).length * 42 + exportMealLines(measure, meal, innerW).length * 38 + 20;
@@ -904,7 +1032,7 @@ function buildWeekPoster(data: WeekExportData): HTMLCanvasElement {
         // 每餐标题 = 成品菜名 + 主食，与一周列表同一口径。
         ctx.fillStyle = EXPORT_INK;
         ctx.font = exportFont(600, 34);
-        const titleLines = exportWrap(ctx, mealDishText(meal, data.recipes, data.combos), innerW);
+        const titleLines = exportWrap(ctx, mealPartsText(meal, data.combos, data.recipes), innerW);
         titleLines.forEach((line, i) => ctx.fillText(line, x + 32, my + 84 + i * 42));
         const lines = exportMealLines(ctx, meal, innerW);
         ctx.fillStyle = "#55555a";
@@ -1224,6 +1352,12 @@ function Icon({ name, size = 20, strokeWidth = 1.6 }: { name: string; size?: num
       return (<svg {...common}><path d="M12 4v10.5M8.2 11.2 12 15l3.8-3.8" /><path d="M4.5 17.5v1.2A1.8 1.8 0 0 0 6.3 20.5h11.4a1.8 1.8 0 0 0 1.8-1.8v-1.2" /></svg>);
     case "share":
       return (<svg {...common}><path d="M12 15V3.5M8.2 6.8 12 3l3.8 3.8" /><path d="M6.5 10.5H5a1.8 1.8 0 0 0-1.8 1.8v6.4A1.8 1.8 0 0 0 5 20.5h14a1.8 1.8 0 0 0 1.8-1.8v-6.4a1.8 1.8 0 0 0-1.8-1.8h-1.5" /></svg>);
+    case "gear":
+      return (<svg {...common}><path d="M19.4 10.5 21.5 10.8v2.4l-2.1.3-1.1 2.7 1.3 1.7-1.7 1.7-1.7-1.3-2.7 1.1-.3 2.1h-2.4l-.3-2.1-2.7-1.1-1.7 1.3-1.7-1.7 1.3-1.7-1.1-2.7-2.1-.3v-2.4l2.1-.3 1.1-2.7-1.3-1.7 1.7-1.7 1.7 1.3 2.7-1.1.3-2.1h2.4l.3 2.1 2.7 1.1 1.7-1.3 1.7 1.7-1.3 1.7Z" /><circle cx="12" cy="12" r="3.2" /></svg>);
+    case "help":
+      return (<svg {...common}><path d="M20 11.8a7.6 7.6 0 0 1-11.2 6.7L4 20l1.6-4.4A7.6 7.6 0 1 1 20 11.8Z" /><path d="M12 15.2c-1.9-1.2-3-2.3-3-3.6 0-.9.7-1.6 1.6-1.6.6 0 1.1.3 1.4.8.3-.5.8-.8 1.4-.8.9 0 1.6.7 1.6 1.6 0 1.3-1.1 2.4-3 3.6Z" /></svg>);
+    case "book":
+      return (<svg {...common}><path d="M12 6.2C10.3 4.7 7.7 4.2 4 4.6v14c3.7-.4 6.3.1 8 1.6 1.7-1.5 4.3-2 8-1.6v-14c-3.7-.4-6.3.1-8 1.6Z" /><path d="M12 6.2v14" /></svg>);
     default:
       return null;
   }
@@ -1968,7 +2102,12 @@ function Sheet({
   );
 }
 
-/** One meal row inside a grouped card; tap expands the item detail. */
+/**
+ * 一周展开明细里的一餐（2026-12-29 用户定，截图白卡）：
+ * 每餐一张白卡——左餐次图标，右上餐名 + 时间、热量、换一换，
+ * 下一行完整菜+量（与我的套餐逐字一致）。卡片与列表同宽左右
+ * 对齐，不整体右缩进。点卡展开逐样热量明细，换一换不触发。
+ */
 function MealRow({
   meal,
   combos = [],
@@ -1976,8 +2115,6 @@ function MealRow({
   onSwap,
   swapping,
   swapLabel,
-  last,
-  compact = false,
   swapDisabled = false,
 }: {
   meal: Meal;
@@ -1987,112 +2124,111 @@ function MealRow({
   swapping?: boolean;
   swapDisabled?: boolean;
   swapLabel: string;
-  last?: boolean;
-  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const type = meal.mealType as MealType;
-  // 从套餐库抽的餐单显示三种菜名；旧餐单退回食材名。
-  const mainNames = mealPairingText(meal, combos, recipes);
-  const subParts = meal.comboName ? [] : [`共${meal.items.length}样`];
   return (
-    <div className={last ? "" : "hairline-b"}>
-      <div className={`flex items-center gap-[8px] px-[16px] ${compact ? "py-[6px]" : "py-[11px]"}`}>
-        <button
-          type="button"
-          aria-label={`${open ? "收起" : "展开"}${MEAL_LABEL[type]}明细`}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-center gap-[10px] text-left"
-          style={{ minHeight: compact ? 34 : 42 }}
-        >
-          <MealTile type={type} size={32} />
-          <span className="w-[36px] shrink-0">
-            <span className="block text-[15px] font-semibold leading-[1.3]">{MEAL_LABEL[type]}</span>
-            <span className="mt-[2px] block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>{MEAL_TIME[type]}</span>
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[14.5px] font-semibold leading-[1.35]">{mainNames}</span>
-            {subParts.length > 0 && (
-              <span className="mt-[2px] block truncate text-[12px] leading-[1.35] tabular-nums" style={{ color: "var(--dim)" }}>
-                {subParts.join(" · ")}
-              </span>
+    <div
+      className="cursor-pointer rounded-[20px] bg-white px-[14px] py-[12px]"
+      style={{ boxShadow: "0 1px 6px rgba(31,38,60,0.05)" }}
+      onClick={() => setOpen(!open)}
+    >
+      <div className="flex items-center gap-[12px]">
+        <MealTile type={type} size={44} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-[8px]">
+            {/* 整卡 onClick 切换明细；此按钮保留键盘/读屏入口，点击冒泡到整卡只切换一次。 */}
+            <button
+              type="button"
+              aria-label={`${open ? "收起" : "展开"}${MEAL_LABEL[type]}明细`}
+              aria-expanded={open}
+              className="flex min-w-0 items-baseline gap-[7px] text-left"
+              style={{ minHeight: 24 }}
+            >
+              <span className="text-[16.5px] font-bold leading-[1.25]">{MEAL_LABEL[type]}</span>
+              <span className="text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>{MEAL_TIME[type]}</span>
+            </button>
+            <span className="ml-auto shrink-0 text-right">
+              <span className="text-[19px] font-bold leading-none tabular-nums">{fmt(meal.kcal)}</span>
+              <span className="ml-[3px] text-[11px] leading-none" style={{ color: "var(--dim)" }}>kcal</span>
+            </span>
+            {onSwap && (
+              <button
+                type="button"
+                aria-label={swapLabel}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSwap();
+                }}
+                disabled={swapping || swapDisabled}
+                className="h-[30px] shrink-0 rounded-full px-[12px] text-[12.5px] font-medium disabled:opacity-50"
+                style={{ minHeight: 30, background: "var(--group)" }}
+              >
+                {swapping ? "换中…" : "换一换"}
+              </button>
             )}
-          </span>
-          <span className="shrink-0 text-right">
-            <span className="block text-[17px] font-semibold leading-[1.3] tabular-nums">{fmt(meal.kcal)}</span>
-            <span className="block text-[11px]" style={{ color: "var(--dim)" }}>kcal</span>
-          </span>
-        </button>
-        {onSwap && (
-          <button
-            type="button"
-            aria-label={swapLabel}
-            onClick={onSwap}
-            disabled={swapping || swapDisabled}
-            className="h-[32px] w-[64px] shrink-0 rounded-full bg-white text-[13px] font-medium disabled:opacity-50"
-            style={{ minHeight: 32, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
-          >
-            {swapping ? "换中…" : "换一换"}
-          </button>
-        )}
+          </div>
+          <p className="mt-[4px] text-[14px] font-medium leading-[1.45]">
+            <ComboLine parts={mealDisplayParts(meal, combos, recipes)} />
+          </p>
+          {open && (
+            <ul className="mt-[10px] space-y-1.5">
+              {meal.items.map((item, idx) => (
+                <li key={`${item.foodId}-${item.name}-${idx}`} className="flex items-center gap-2 text-[13px]">
+                  <CategoryTile category={item.category} name={item.name} size={24} />
+                  <ComboLine parts={[itemDisplayPart(item)]} className="font-medium" />
+                  <span className="ml-auto tabular-nums" style={{ color: "#3a3a3c" }}>{item.kcal} kcal</span>
+                </li>
+              ))}
+              <li className="pt-1 text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
+                碳水 {meal.carbs}g · 脂肪 {meal.fat}g · 纤维 {fmt1(meal.fiber)}g
+              </li>
+            </ul>
+          )}
+        </div>
       </div>
-      {open && (
-        <ul className="space-y-1.5 px-4 pb-4 pl-[68px]">
-          {meal.items.map((item, idx) => (
-            <li key={`${item.foodId}-${item.name}-${idx}`} className="flex items-center gap-2 text-[13px]">
-              <CategoryTile category={item.category} name={item.name} size={24} />
-              <span>{item.name}</span>
-              <span className="tabular-nums" style={{ color: "var(--dim)" }}>{item.grams}g</span>
-              <span className="ml-auto tabular-nums" style={{ color: "#3a3a3c" }}>{item.kcal} kcal</span>
-            </li>
-          ))}
-          <li className="pt-1 text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-            碳水 {meal.carbs}g · 脂肪 {meal.fat}g · 纤维 {fmt1(meal.fiber)}g
-          </li>
-        </ul>
-      )}
     </div>
   );
 }
 
 /**
- * Home meal section (fusion layout): meal name + time, big kcal, ingredient
- * capsules, protein target dot, and a plain-text white 换一换 pill.
- * Tapping anywhere on the card expands/collapses per-item kcal detail
- * (the 换一换 pill stops propagation so swapping never toggles).
+ * 今日三餐分组卡里的一餐（2026-12-28 用户定，预览 clean3）：
+ * 餐名 + 时间、右边大热量，食物只显示一遍（菜名 + 克数同一行，
+ * 见 mealDisplayParts），换一换贴在食物行右侧；不显示每餐蛋白
+ * （蛋白汇总只在顶部热量目标卡）；餐与餐之间细分隔线。
+ * 整段可点展开/收起逐样热量明细（换一换点按不触发展开）。
  */
 function TodayMealRow({
   meal,
   combos = [],
   recipes = [],
   fiber,
-  proteinTarget,
   onSwap,
   swapping,
   swapLabel,
   swapDisabled = false,
+  onlyOne = false,
+  last = false,
 }: {
   meal: Meal;
   combos?: Combo[];
   recipes?: Recipe[];
   fiber: number;
-  proteinTarget: number;
   onSwap?: () => void;
   swapping?: boolean;
   swapDisabled?: boolean;
   swapLabel: string;
+  /** 这一餐在我的套餐里只有 1 套可换：换一换轻量化为纯文字「仅 1 套」。 */
+  onlyOne?: boolean;
   last?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const type = meal.mealType as MealType;
-  const protein = Math.round(meal.protein);
-  const reached = protein >= proteinTarget;
   return (
-    <div className="group-card cursor-pointer" onClick={() => setOpen(!open)}>
-      <div className="px-[17px] py-[10px] [@media(max-height:820px)]:py-[3px]">
+    <div className={`cursor-pointer ${last ? "" : "hairline-b"}`} onClick={() => setOpen(!open)}>
+      <div className="px-[17px] py-[14px] [@media(max-height:820px)]:py-[8px]">
         <div className="flex items-start gap-[10px]">
-          {/* 整卡 onClick 切换展开；此按钮保留键盘/读屏入口，点击冒泡到卡片只切换一次。 */}
+          {/* 整段 onClick 切换展开；此按钮保留键盘/读屏入口，点击冒泡到整段只切换一次。 */}
           <button
             type="button"
             aria-label={`${open ? "收起" : "展开"}${MEAL_LABEL[type]}明细`}
@@ -2104,50 +2240,38 @@ function TodayMealRow({
             <span className="text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>{MEAL_TIME[type]}</span>
           </button>
           <span className="shrink-0 text-right">
-            <span className="text-[23px] font-bold leading-none tabular-nums">{fmt(meal.kcal)}</span>
+            <span className="text-[26px] font-bold leading-none tabular-nums">{fmt(meal.kcal)}</span>
             <span className="ml-[3px] text-[11px] leading-none" style={{ color: "var(--dim)" }}>kcal</span>
           </span>
         </div>
-        {meal.comboName && (
-          <p className="mt-[4px] text-[14px] font-semibold leading-[1.3]">{mealPairingText(meal, combos, recipes)}</p>
-        )}
-        <div className="mt-[6px] flex flex-wrap gap-[6px] [@media(max-height:820px)]:mt-[3px] [@media(max-height:820px)]:gap-[4px]">
-          {meal.items.map((item, idx) => (
+        <div className="mt-[7px] flex items-center gap-[10px]">
+          <p className="min-w-0 flex-1 text-[15px] font-semibold leading-[1.4]">
+            <ComboLine parts={mealDisplayParts(meal, combos, recipes)} />
+          </p>
+          {onlyOne ? (
             <span
-              key={`${item.foodId}-${item.name}-${idx}`}
-              className="rounded-full bg-white px-[9px] py-[5px] [@media(max-height:820px)]:py-[2px] text-[12px] leading-[1.25] tabular-nums"
-              style={{ boxShadow: "0 1px 5px rgba(0,0,0,0.05)" }}
+              aria-label={`${MEAL_LABEL[type]}仅 1 套，添加更多套餐后可换一换`}
+              className="w-[64px] shrink-0 text-right text-[13px] leading-[30px]"
+              style={{ color: "#a7a7ad" }}
             >
-              {item.name} {item.grams}g
+              仅 1 套
             </span>
-          ))}
-        </div>
-        <div className="mt-[6px] flex items-center gap-[7px] [@media(max-height:820px)]:mt-[3px]">
-          <span
-            aria-hidden
-            className="h-[7px] w-[7px] shrink-0 rounded-full"
-            style={{ background: reached ? "#2e9e5b" : "#c7c7cc" }}
-          />
-          <span
-            className="min-w-0 flex-1 text-[12.5px] tabular-nums"
-            style={{ color: reached ? "#2e9e5b" : "var(--dim)", fontWeight: reached ? 600 : 400 }}
-          >
-            蛋白 {protein}/{proteinTarget}g{reached ? " · 达标" : ""}
-          </span>
-          {onSwap && (
-            <button
-              type="button"
-              aria-label={swapLabel}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSwap();
-              }}
-              disabled={swapping || swapDisabled}
-              className="h-[30px] w-[64px] shrink-0 rounded-full bg-white text-[12.5px] font-medium disabled:opacity-50"
-              style={{ minHeight: 30, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
-            >
-              {swapping ? "换中…" : "换一换"}
-            </button>
+          ) : (
+            onSwap && (
+              <button
+                type="button"
+                aria-label={swapLabel}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSwap();
+                }}
+                disabled={swapping || swapDisabled}
+                className="h-[30px] w-[64px] shrink-0 rounded-full bg-white text-[12.5px] font-medium disabled:opacity-50"
+                style={{ minHeight: 30, border: "1px solid var(--hairline)" }}
+              >
+                {swapping ? "换中…" : "换一换"}
+              </button>
+            )
           )}
         </div>
         {open && (
@@ -2155,8 +2279,7 @@ function TodayMealRow({
             {meal.items.map((item, idx) => (
               <li key={`${item.foodId}-${item.name}-${idx}`} className="flex items-center gap-2 text-[13px]">
                 <CategoryTile category={item.category} name={item.name} size={24} />
-                <span>{item.name}</span>
-                <span className="tabular-nums" style={{ color: "var(--dim)" }}>{item.grams}g</span>
+                <ComboLine parts={[itemDisplayPart(item)]} className="font-medium" />
                 <span className="ml-auto tabular-nums" style={{ color: "#3a3a3c" }}>{item.kcal} kcal</span>
               </li>
             ))}
@@ -2863,6 +2986,325 @@ function MineSettingSheet({
   );
 }
 
+type MinePage = "main" | "diet" | "help" | "settings";
+
+/** 我的页子页头：返回 + 大标题，与营养依据/体重页同一套。 */
+function MineSubHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <header className="flex items-center gap-[6px] pt-[2px]">
+      <button
+        type="button"
+        aria-label="返回我的"
+        onClick={onBack}
+        className="-ml-[8px] flex h-[40px] w-[32px] shrink-0 items-center justify-center"
+        style={{ minHeight: 40 }}
+      >
+        <Icon name="back" size={20} />
+      </button>
+      <h1 className="text-[28px] font-bold leading-[1.1] tracking-tight">{title}</h1>
+    </header>
+  );
+}
+
+/** 之前那种按钮：细线图标 + 标题 + 右侧值/›，行间横线从标题起。 */
+function MineRow({
+  icon,
+  label,
+  value,
+  last = false,
+  disabled = false,
+  ariaLabel,
+  onClick,
+}: {
+  icon: string;
+  label: string;
+  value?: string;
+  last?: boolean;
+  disabled?: boolean;
+  ariaLabel: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      onClick={onClick}
+      disabled={disabled}
+      className="flex w-full items-center gap-[12px] px-[16px] text-left disabled:opacity-60"
+      style={{ minHeight: 58 }}
+    >
+      <Icon name={icon} size={24} strokeWidth={1.5} />
+      <span
+        className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch"
+        style={last ? undefined : { borderBottom: "1px solid var(--hairline)" }}
+      >
+        <span className="shrink-0 text-[16.5px]">{label}</span>
+        {value !== undefined && (
+          <span className="min-w-0 flex-1 truncate text-right text-[14px] tabular-nums" style={{ color: "var(--dim)" }}>
+            {value}
+          </span>
+        )}
+        <span className={value === undefined ? "ml-auto" : undefined} style={{ color: "#c7c7cc" }}>
+          <Icon name="chevron" size={16} />
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** 饮食设置：原来平铺在我的页的八项收进这一页，编辑仍走原底部抽屉。 */
+function DietSettingsPage({
+  settings,
+  savingDefault,
+  onBack,
+  onSetting,
+  onRestore,
+  onSaveDefault,
+}: {
+  settings: Settings;
+  savingDefault: boolean;
+  onBack: () => void;
+  onSetting: (kind: MineSettingKind) => void;
+  onRestore: () => void;
+  onSaveDefault: () => void;
+}) {
+  const rows: { kind: MineSettingKind; icon: string; label: string; value: string }[] = [
+    { kind: "calorie", icon: "flame", label: "每日热量目标", value: `${fmt(settings.calorieGoal)} kcal` },
+    { kind: "meals", icon: "utensils", label: "餐数", value: settings.mealsPerDay === 2 ? "两餐" : "三餐" },
+    { kind: "preference", icon: "sliders", label: "饮食偏好", value: PREFERENCE_LABEL[settings.preference] },
+    { kind: "mode", icon: "shuffle", label: "搭配模式", value: PAIRING_LABEL[settings.pairingMode] },
+    {
+      kind: "exclude",
+      icon: "ban",
+      label: "忌口",
+      value: settings.excludeTags.length > 0 ? settings.excludeTags.map((t) => (t === "辣" ? "不吃辣" : t)).join(" · ") : "无",
+    },
+    { kind: "repeat", icon: "repeat", label: "重复上限", value: `同一食物 ≤ ${settings.maxRepeat} 次` },
+  ];
+  return (
+    <div className="rise-in space-y-[14px]">
+      <MineSubHeader title="饮食设置" onBack={onBack} />
+      <section className="group-card overflow-hidden" style={{ borderRadius: 22 }} aria-label="饮食设置">
+        {rows.map((row) => (
+          <MineRow
+            key={row.kind}
+            icon={row.icon}
+            label={row.label}
+            value={row.value}
+            ariaLabel={`${row.label}，当前${row.value}，点按修改`}
+            onClick={() => onSetting(row.kind)}
+          />
+        ))}
+        <MineRow icon="refresh" label="恢复默认食物库" ariaLabel="恢复默认食物库" onClick={onRestore} />
+        <MineRow
+          icon="bookmark"
+          label={savingDefault ? "保存中…" : "保存为默认设置"}
+          last
+          disabled={savingDefault}
+          ariaLabel="保存为默认设置，把一周页当前条件保存为默认"
+          onClick={onSaveDefault}
+        />
+      </section>
+    </div>
+  );
+}
+
+const HELP_FAQS: { q: string; a: string }[] = [
+  {
+    q: "怎么添加我喜欢的减脂餐？",
+    a: "去食物库「我的套餐」点右上角 +，粘贴抖音/小红书复制的文字，或传截图识别（一次最多 4 张）。一套或整周食谱表都能拆，识别后确认克数再存入。",
+  },
+  {
+    q: "为什么今日 / 一周没有生成？",
+    a: "生成只从「我的套餐」整套原样随机组合，不拼凑、不改克数。套餐为空时不会生成；缺哪一餐就补哪一餐的套餐，补上后会自动排。",
+  },
+  {
+    q: "每餐只有 1 套会怎样？",
+    a: "那一餐天天重复同一套，「换一换」会显示「仅 1 套」。再添加几套，就能天天换着吃。",
+  },
+  {
+    q: "冰箱推荐怎么用？",
+    a: "食物库「冰箱」里写下或勾选家里有的食材，点「推荐能做的菜」，只从我的套餐里按匹配度推荐，并标出缺什么、缺多少克。",
+  },
+  {
+    q: "热量和克数准吗？",
+    a: "热量与营养按食材表和克数估算，仅供日常参考，不构成医疗或营养处方建议。没写克数的食物按一人份估算，可在套餐里改。",
+  },
+];
+
+/** 帮助与反馈：常见问题展开看，反馈写下来存服务端并列在这里。 */
+function HelpPage({
+  feedback,
+  submitting,
+  onBack,
+  onSubmit,
+  onDelete,
+}: {
+  feedback: State["feedback"];
+  submitting: boolean;
+  onBack: () => void;
+  onSubmit: (text: string) => Promise<boolean>;
+  onDelete: (id: number) => void;
+}) {
+  const [open, setOpen] = useState(0);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const submit = async () => {
+    if (!draft.trim()) {
+      setError("先写一句再提交");
+      return;
+    }
+    setError("");
+    if (await onSubmit(draft.trim())) setDraft("");
+  };
+  return (
+    <div className="rise-in space-y-[14px]">
+      <MineSubHeader title="帮助与反馈" onBack={onBack} />
+      <section className="group-card overflow-hidden" style={{ borderRadius: 22 }} aria-label="常见问题">
+        {HELP_FAQS.map((item, i) => (
+          <div key={item.q}>
+            <button
+              type="button"
+              aria-label={`${item.q}${open === i ? "，收起" : "，展开"}`}
+              aria-expanded={open === i}
+              onClick={() => setOpen(open === i ? -1 : i)}
+              className="flex w-full items-center gap-[12px] px-[16px] text-left"
+              style={{ minHeight: 56 }}
+            >
+              <span
+                className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch"
+                style={i === HELP_FAQS.length - 1 && open !== i ? undefined : { borderBottom: "1px solid var(--hairline)" }}
+              >
+                <span className="flex-1 text-[16px]">{item.q}</span>
+                <FoldChevron open={open === i} />
+              </span>
+            </button>
+            <Collapse open={open === i}>
+              <p
+                className="px-[16px] pb-[14px] text-[14px] leading-[1.65]"
+                style={{ color: "var(--dim)", borderBottom: i === HELP_FAQS.length - 1 ? undefined : "1px solid var(--hairline)" }}
+              >
+                {item.a}
+              </p>
+            </Collapse>
+          </div>
+        ))}
+      </section>
+
+      <section className="group-card px-[16px] py-[14px]" style={{ borderRadius: 22 }} aria-label="写反馈">
+        <h2 className="text-[16.5px] font-semibold">写反馈</h2>
+        <textarea
+          aria-label="反馈内容"
+          {...FIELDS.submitFeedback.text}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="哪里不好用、想要什么功能，写在这里"
+          rows={4}
+          className="mt-[10px] w-full resize-none rounded-[16px] bg-white px-[14px] py-[12px] text-[15px] leading-[1.5]"
+        />
+        {error && (
+          <p className="mt-[6px] text-[13px]" style={{ color: "#c0392b" }}>{error}</p>
+        )}
+        <button
+          type="button"
+          aria-label="提交反馈"
+          onClick={() => void submit()}
+          disabled={submitting}
+          className="mt-[10px] w-full rounded-full bg-[var(--ink)] text-[15.5px] font-semibold text-white disabled:opacity-60"
+          style={{ minHeight: 48 }}
+        >
+          {submitting ? "提交中…" : "提交反馈"}
+        </button>
+      </section>
+
+      {feedback.length > 0 && (
+        <section className="group-card overflow-hidden" style={{ borderRadius: 22 }} aria-label="已提交的反馈">
+          <h2 className="px-[16px] pb-[2px] pt-[14px] text-[16.5px] font-semibold">已提交的反馈</h2>
+          {feedback.map((item, i) => (
+            <div
+              key={item.id}
+              className="flex items-start gap-[10px] px-[16px] py-[12px]"
+              style={i === feedback.length - 1 ? undefined : { borderBottom: "1px solid var(--hairline)", marginLeft: 16, paddingLeft: 0 }}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="whitespace-pre-wrap text-[15px] leading-[1.55]">{item.text}</p>
+                <p className="mt-[3px] text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
+                  {new Date(item.createdAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="删除这条反馈"
+                onClick={() => onDelete(item.id)}
+                className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full"
+                style={{ minHeight: 36, color: "var(--dim)", background: "rgba(120,120,128,0.10)" }}
+              >
+                <Icon name="trash" size={17} strokeWidth={1.5} />
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** 设置：外观、饮食设置、体重、食物库与关于，全部是现有真实功能入口。 */
+function SettingsPage({
+  appearance,
+  foodsCount,
+  combosCount,
+  onBack,
+  onAppearance,
+  onDiet,
+  onWeight,
+  onNutrition,
+  onRestore,
+}: {
+  appearance: Appearance;
+  foodsCount: number;
+  combosCount: number;
+  onBack: () => void;
+  onAppearance: () => void;
+  onDiet: () => void;
+  onWeight: () => void;
+  onNutrition: () => void;
+  onRestore: () => void;
+}) {
+  return (
+    <div className="rise-in space-y-[14px]">
+      <MineSubHeader title="设置" onBack={onBack} />
+      <section className="group-card overflow-hidden" style={{ borderRadius: 22 }} aria-label="设置">
+        <MineRow
+          icon="palette"
+          label="外观"
+          value={APPEARANCE_LABEL[appearance]}
+          ariaLabel={`外观，当前${APPEARANCE_LABEL[appearance]}，点按选择主题`}
+          onClick={onAppearance}
+        />
+        <MineRow icon="utensils" label="饮食设置" ariaLabel="饮食设置" onClick={onDiet} />
+        <MineRow icon="target" label="体重记录" ariaLabel="体重记录" onClick={onWeight} />
+        <MineRow icon="book" label="营养依据" ariaLabel="营养依据" last onClick={onNutrition} />
+      </section>
+      <section className="group-card overflow-hidden" style={{ borderRadius: 22 }} aria-label="数据">
+        <div className="flex items-center gap-[12px] px-[16px]" style={{ minHeight: 58 }}>
+          <Icon name="cloche" size={24} strokeWidth={1.5} />
+          <span className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch" style={{ borderBottom: "1px solid var(--hairline)" }}>
+            <span className="flex-1 text-[16.5px]">我的数据</span>
+            <span className="text-[14px] tabular-nums" style={{ color: "var(--dim)" }}>{foodsCount} 种食材 · {combosCount} 套套餐</span>
+          </span>
+        </div>
+        <MineRow icon="refresh" label="恢复默认食物库" ariaLabel="恢复默认食物库" last onClick={onRestore} />
+      </section>
+      <p className="px-[6px] text-center text-[12px] leading-[1.6]" style={{ color: "var(--dim)" }}>
+        减脂餐小程序
+        <br />
+        热量与营养为常见份量估算，仅供日常参考，不构成医疗或营养处方建议。
+      </p>
+    </div>
+  );
+}
+
 // ---------- main app ----------
 export function App() {
   const [info, setInfo] = useState(todayInfo);
@@ -2971,6 +3413,22 @@ export function App() {
     onSuccess: (r) => {
       invalidate();
       showToast(`默认食物库已恢复，共 ${r.count} 种`);
+    },
+    onError,
+  });
+  const submitFeedback = useMutation({
+    mutationFn: (text: string) => api.submitFeedback({ text }),
+    onSuccess: () => {
+      invalidate();
+      showToast("反馈已提交，谢谢你");
+    },
+    onError,
+  });
+  const deleteFeedback = useMutation({
+    mutationFn: (id: number) => api.deleteFeedback({ id }),
+    onSuccess: () => {
+      invalidate();
+      showToast("反馈已删除");
     },
     onError,
   });
@@ -3252,7 +3710,7 @@ export function App() {
       setRollNames(
         Array.from({ length: 3 }, () => {
           const c = pool[Math.floor(Math.random() * pool.length)];
-          if (c) return mealPairingText({ mealType, comboName: c.name, items: [] }, state.data?.combos ?? [], state.data?.recipes ?? []);
+          if (c) return comboPartsText(c, state.data?.recipes ?? []);
           const r = recipePool[Math.floor(Math.random() * recipePool.length)];
           return r ? r.name : "…";
         }),
@@ -3359,6 +3817,14 @@ export function App() {
       return false;
     }
   });
+  const [minePage, setMinePage] = useState<MinePage>(() => {
+    try {
+      const saved = window.localStorage.getItem("app-mine-page");
+      return saved === "diet" || saved === "help" || saved === "settings" ? saved : "main";
+    } catch {
+      return "main";
+    }
+  });
   const [nutritionPage, setNutritionPage] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem("app-nutrition-page"));
@@ -3413,6 +3879,7 @@ export function App() {
       window.localStorage.setItem("app-lib-view", libView);
       window.localStorage.setItem("app-show-weight", showWeight ? "1" : "0");
       window.localStorage.setItem("app-show-nutrition", showNutrition ? "1" : "0");
+      window.localStorage.setItem("app-mine-page", minePage);
       window.localStorage.setItem("app-nutrition-page", String(nutritionPage));
       window.localStorage.setItem(
         "app-selected-date",
@@ -3421,7 +3888,7 @@ export function App() {
     } catch {
       // storage unavailable; page still works for this session
     }
-  }, [tab, libView, showWeight, showNutrition, nutritionPage, selectedDate, info.date]);
+  }, [tab, libView, showWeight, showNutrition, minePage, nutritionPage, selectedDate, info.date]);
   const prevInfoDate = useRef(info.date);
   useEffect(() => {
     if (prevInfoDate.current !== info.date) {
@@ -3435,14 +3902,14 @@ export function App() {
     }
   }, [info.date, info.weekdayIndex]);
   // 切页/切分段回到顶部：此前滚动位置带过去，新页标题被切掉一半。
-  const prevView = useRef(`${tab}|${libView}|${showWeight}|${showNutrition}`);
+  const prevView = useRef(`${tab}|${libView}|${showWeight}|${showNutrition}|${minePage}`);
   useEffect(() => {
-    const view = `${tab}|${libView}|${showWeight}|${showNutrition}`;
+    const view = `${tab}|${libView}|${showWeight}|${showNutrition}|${minePage}`;
     if (prevView.current !== view) {
       prevView.current = view;
       window.scrollTo({ top: 0 });
     }
-  }, [tab, libView, showWeight, showNutrition]);
+  }, [tab, libView, showWeight, showNutrition, minePage]);
   const goToday = () => {
     setSelectedDate(info.date);
     setViewMonday(mondayKeyOf(info.date));
@@ -3480,23 +3947,6 @@ export function App() {
     carbs: Math.round((goal * 0.45) / 4),
     fat: Math.round((goal * 0.25) / 9),
     fiber: 25,
-  };
-  // Per-meal protein target: the meal's calorie share at 30% protein energy,
-  // mirroring the server meal budgets (30/40/30, two-meal 45/55, snack 10%).
-  const mealProteinTarget = (mealType: MealType): number => {
-    const ratio =
-      mealType === "snack"
-        ? 0.1
-        : data.settings.mealsPerDay === 2
-          ? mealType === "lunch"
-            ? 0.45
-            : 0.55
-          : mealType === "breakfast"
-            ? 0.3
-            : mealType === "lunch"
-              ? 0.4
-              : 0.3;
-    return Math.max(1, Math.round((goal * ratio * 0.3) / 4));
   };
   const enabledCount = foods.filter((f) => f.enabled).length;
   const weekDays = data.week?.days ?? [];
@@ -3549,6 +3999,85 @@ export function App() {
   // 抽一顿/冰箱不显示系统内容和食材拼凑、冰箱不推荐，只引导上传
   // 或导入；已有餐单与冰箱食材数据保留，套餐回来后重新安排/推荐。
   const poolEmpty = combos.length === 0;
+  // 已抽结果也是联动处：套餐改了按现值显示，套餐删了/改餐次/
+  // 食材不可用就清空重抽，不留旧菜名旧量（联动硬规则）。
+  const drawnCombo = drawn
+    ? ((drawn.comboId !== undefined
+        ? combos.find((c) => c.id === drawn.comboId)
+        : undefined) ??
+      (drawn.comboName
+        ? combos.find((c) => c.name === drawn.comboName && c.mealType === drawn.mealType)
+        : undefined))
+    : undefined;
+  const liveDrawn: Meal | null = (() => {
+    if (!drawn) return null;
+    if (!drawn.comboName && drawn.comboId === undefined) return drawn;
+    if (!drawnCombo || drawnCombo.mealType !== drawn.mealType) return null;
+    const active = drawnCombo.items.filter((i) => i.state === "normal");
+    const usable = active.every((item) => {
+      const food =
+        (item.foodId !== null ? foods.find((f) => f.id === item.foodId) : undefined) ??
+        foods.find((f) => f.name === item.name);
+      return food !== undefined && food.enabled;
+    });
+    if (!usable || active.length === 0) return null;
+    return {
+      mealType: drawn.mealType,
+      comboName: drawnCombo.name,
+      comboId: drawnCombo.id,
+      items: active.map((item) => ({
+        foodId: item.foodId ?? 0,
+        name: item.name,
+        ...(item.label ? { label: item.label } : {}),
+        ...(item.qty ? { qty: item.qty } : {}),
+        category: item.category,
+        emoji: "",
+        grams: item.grams,
+        kcal: item.kcal,
+        protein: item.protein,
+        carbs: item.carbs,
+        fat: item.fat,
+        fiber: item.fiber,
+      })),
+      kcal: drawnCombo.kcal,
+      protein: drawnCombo.protein,
+      carbs: Math.round(active.reduce((a, i) => a + i.carbs, 0)),
+      fat: Math.round(active.reduce((a, i) => a + i.fat, 0)),
+      fiber: Math.round(active.reduce((a, i) => a + i.fiber, 0) * 10) / 10,
+    };
+  })();
+  // 每餐「只有 1 套」提示（2026-12-28 用户选 B 版）：只读我的套餐
+  // 当前数据，按与换一换相同的生成池口径数可参与换餐的套餐——
+  // 这一餐有客户自己的套餐就只数客户套餐，系统套餐只补客户缺的
+  // 餐次；食材已删/停用、标了不爱吃买不到、忌口或系统套餐缺样
+  // 的不算。恰好 1 套时该餐「换一换」轻量化为「仅 1 套」，三餐
+  // 下方出薄暖奶油提示卡引导添加；2 套以上自动恢复且提示消失。
+  const swappableComboCount = (mealType: MealType): number => {
+    const mealCombos = combos.filter((c) => c.mealType === mealType);
+    const customerCombos = mealCombos.filter((c) => !c.isPreset);
+    const source = customerCombos.length > 0 ? customerCombos : mealCombos;
+    return source.filter((combo) => {
+      if (combo.isPreset && comboMissingSlots(combo, foods, recipes).length > 0) return false;
+      const active = combo.items.filter((i) => i.state === "normal");
+      if (active.length === 0) return false;
+      return active.every((item) => {
+        const food =
+          (item.foodId !== null ? foods.find((f) => f.id === item.foodId) : undefined) ??
+          foods.find((f) => f.name === item.name);
+        return (
+          food !== undefined &&
+          food.enabled &&
+          food.preference !== "dislike" &&
+          food.preference !== "unavailable" &&
+          !food.tags.some((t) => data.settings.excludeTags.includes(t))
+        );
+      });
+    }).length;
+  };
+  const showSingleSetHint =
+    !poolEmpty &&
+    selectedMeals.length > 0 &&
+    selectedMeals.some((meal) => swappableComboCount(meal.mealType as MealType) === 1);
   // 前面页面保留框架、只空餐食：套餐为空时热量卡按 0 已安排显示，
   // 旧餐单数据保留但不展示，套餐回来后按套餐重新安排。
   const displayTotals = poolEmpty
@@ -4044,11 +4573,6 @@ export function App() {
                       : ""}
                     {data.settings.preference === "highProtein" ? " · 蛋白优先" : data.settings.preference === "lowCarb" ? " · 低碳" : ""}
                   </span>
-                  {!poolEmpty && selectedMeals.length > 0 && remaining > goal * 0.08 && (
-                    <span className="mt-[3px] block text-[12px] leading-[1.3]" style={{ color: "#6e6e73" }}>
-                      套餐原样排餐，不加食材改克数；可多上传几套或调低目标
-                    </span>
-                  )}
                 </span>
                 <Ring pct={poolEmpty ? 0 : pct} size={86} stroke={5}>
                   <span className="text-[18px] font-bold leading-none tabular-nums">{Math.round((poolEmpty ? 0 : pct) * 100)}%</span>
@@ -4115,31 +4639,67 @@ export function App() {
               {poolEmpty ? (
                 emptyGuide({ compact: true })
               ) : selectedMeals.length > 0 ? (
-                <div className="space-y-[16px] [@media(max-height:820px)]:space-y-[5px]">
-                  {selectedMeals.map((meal) => (
-                    <TodayMealRow
-                      key={meal.mealType}
-                      meal={meal}
-                      combos={combos}
-                      recipes={recipes}
-                      fiber={mealTotals([meal], foods).fiber}
-                      proteinTarget={mealProteinTarget(meal.mealType as MealType)}
-                      swapLabel={`换一换${selectedTitle}${MEAL_LABEL[meal.mealType as MealType]}`}
-                      swapping={
-                        isTodaySelected
-                          ? swapToday.isPending && swapToday.variables === meal.mealType
-                          : swapWeekMeal.isPending &&
-                            swapWeekMeal.variables?.dayIndex === selectedIndex &&
-                            swapWeekMeal.variables?.mealType === meal.mealType
-                      }
-                      swapDisabled={swapToday.isPending || swapWeekMeal.isPending || redrawingSelected}
-                      onSwap={() =>
-                        isTodaySelected
-                          ? swapToday.mutate(meal.mealType as MealType)
-                          : swapWeekMeal.mutate({ dayIndex: selectedIndex, mealType: meal.mealType as MealType })
-                      }
-                    />
-                  ))}
+                <div>
+                  <div className="group-card overflow-hidden">
+                    {selectedMeals.map((meal, i) => (
+                      <TodayMealRow
+                        key={meal.mealType}
+                        last={i === selectedMeals.length - 1}
+                        meal={meal}
+                        combos={combos}
+                        recipes={recipes}
+                        fiber={mealTotals([meal], foods).fiber}
+                        swapLabel={`换一换${selectedTitle}${MEAL_LABEL[meal.mealType as MealType]}`}
+                        swapping={
+                          isTodaySelected
+                            ? swapToday.isPending && swapToday.variables === meal.mealType
+                            : swapWeekMeal.isPending &&
+                              swapWeekMeal.variables?.dayIndex === selectedIndex &&
+                              swapWeekMeal.variables?.mealType === meal.mealType
+                        }
+                        swapDisabled={swapToday.isPending || swapWeekMeal.isPending || redrawingSelected}
+                        onlyOne={swappableComboCount(meal.mealType as MealType) === 1}
+                        onSwap={() =>
+                          isTodaySelected
+                            ? swapToday.mutate(meal.mealType as MealType)
+                            : swapWeekMeal.mutate({
+                                dayIndex: selectedIndex,
+                                mealType: meal.mealType as MealType,
+                              })
+                        }
+                      />
+                    ))}
+                  </div>
+                  {showSingleSetHint && (
+                    <div
+                      className="mt-[12px] flex items-center gap-[12px] rounded-[24px] px-[16px] py-[13px]"
+                      style={{
+                        background: "linear-gradient(90deg, #fdf3e0 0%, #fbf6e9 55%, #eef3e4 100%)",
+                        border: "1px solid #f0e3c6",
+                        boxShadow: "0 6px 20px rgba(160,124,63,0.08)",
+                      }}
+                    >
+                      <span
+                        aria-hidden
+                        className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full bg-white"
+                        style={{ color: "#a07c3f", boxShadow: "0 2px 8px rgba(160,124,63,0.12)" }}
+                      >
+                        <Icon name="cloche" size={24} strokeWidth={1.5} />
+                      </span>
+                      <p className="min-w-0 flex-1 text-[15.5px] font-semibold leading-[1.35]">
+                        再添加几套，就能天天换着吃
+                      </p>
+                      <button
+                        type="button"
+                        aria-label="添加套餐，粘贴文字或传图片识别"
+                        onClick={openCustomAdd}
+                        className="h-[42px] shrink-0 rounded-full bg-[var(--ink)] px-[22px] text-[15px] font-semibold text-white"
+                        style={{ minHeight: 42 }}
+                      >
+                        添加
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : !selectedInCurrentWeek ? (
                 <EmptyState
@@ -4182,39 +4742,37 @@ export function App() {
               }
             />
             <div>
-            <section className="glass overflow-hidden rounded-[28px]" aria-label="生成条件">
-              <button
-                type="button"
-                aria-expanded={conditionsOpen}
-                aria-label={`生成条件：${PREFERENCE_LABEL[draft.preference]}，${fmt(draft.calorieGoal)}千卡，${draft.mealsPerDay === 2 ? "两餐" : "三餐"}，搭配模式${PAIRING_LABEL[draft.pairingMode]}，忌口${draft.excludeTags.length > 0 ? draft.excludeTags.join("、") : "无"}，同一食物一周最多${draft.maxRepeat}次，${conditionsOpen ? "收起" : "展开修改"}`}
-                onClick={() => setConditions(!conditionsOpen)}
-                className="flex w-full items-center gap-[8px] px-[16px] py-[8px] text-left"
-                style={{ minHeight: 50 }}
-              >
-                <span className="shrink-0 text-[13px] font-semibold">生成条件</span>
-                <span className="min-w-0 flex-1 truncate text-[13.5px] tabular-nums" style={{ color: "#6e6e73" }}>
-                  {PREFERENCE_LABEL[draft.preference]} · {fmt(draft.calorieGoal)} · {draft.mealsPerDay === 2 ? "两餐" : "三餐"} · {PAIRING_LABEL[draft.pairingMode]}{draft.excludeTags.length > 0 ? ` · 忌口${draft.excludeTags.map((t) => (t === "辣" ? "不吃辣" : t)).join("、")}` : ""} · ≤{draft.maxRepeat}次
-                </span>
-                <FoldChevron open={conditionsOpen} />
-              </button>
-            </section>
-            <Collapse open={conditionsOpen}>
-              <div className="pt-[10px]">
-                <SettingsControls compact value={draft} onChange={setDraft} />
+              <div className="flex items-center gap-[10px]">
+                <button
+                  type="button"
+                  aria-expanded={conditionsOpen}
+                  aria-label={`生成条件：${PREFERENCE_LABEL[draft.preference]}，${fmt(draft.calorieGoal)}千卡，${draft.mealsPerDay === 2 ? "两餐" : "三餐"}，搭配模式${PAIRING_LABEL[draft.pairingMode]}，忌口${draft.excludeTags.length > 0 ? draft.excludeTags.join("、") : "无"}，同一食物一周最多${draft.maxRepeat}次，${conditionsOpen ? "收起" : "展开修改"}`}
+                  onClick={() => setConditions(!conditionsOpen)}
+                  className="glass flex h-[44px] min-w-0 flex-1 items-center gap-[8px] rounded-full px-[16px] text-left"
+                  style={{ minHeight: 44 }}
+                >
+                  <span className="shrink-0 text-[13.5px] font-semibold">生成条件</span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] tabular-nums" style={{ color: "#6e6e73" }}>
+                    {PREFERENCE_LABEL[draft.preference]} · {fmt(draft.calorieGoal)} · {draft.mealsPerDay === 2 ? "两餐" : "三餐"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={poolEmpty ? "套餐为空，随机生成一周不可用，先上传或导入套餐" : "随机生成一周"}
+                  onClick={() => generateWeek.mutate(draft)}
+                  disabled={generateWeek.isPending || poolEmpty}
+                  className="h-[44px] shrink-0 rounded-full bg-[var(--ink)] px-[20px] text-[14.5px] font-semibold text-white disabled:opacity-60"
+                  style={{ minHeight: 44, boxShadow: "0 8px 22px rgba(0,0,0,0.16)" }}
+                >
+                  {generateWeek.isPending ? "生成中…" : "随机生成一周"}
+                </button>
               </div>
-            </Collapse>
+              <Collapse open={conditionsOpen}>
+                <div className="pt-[10px]">
+                  <SettingsControls compact value={draft} onChange={setDraft} />
+                </div>
+              </Collapse>
             </div>
-            <button
-              type="button"
-              aria-label={poolEmpty ? "套餐为空，随机生成一周不可用，先上传或导入套餐" : "随机生成一周"}
-              onClick={() => generateWeek.mutate(draft)}
-              disabled={generateWeek.isPending || poolEmpty}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--ink)] h-[50px] text-[16px] font-semibold text-white disabled:opacity-60"
-              style={{ minHeight: 50, boxShadow: "0 10px 26px rgba(0,0,0,0.18)" }}
-            >
-              <Icon name="shuffle" size={20} />
-              {generateWeek.isPending ? "生成中…" : "随机生成一周"}
-            </button>
 
             <section aria-label="本周菜单">
               <div className="mb-[6px] flex items-center gap-[8px]">
@@ -4227,10 +4785,9 @@ export function App() {
                       aria-label="导出一周海报和买菜清单图片"
                       onClick={() => void openExport()}
                       disabled={exportBusy}
-                      className="flex items-center gap-[5px] rounded-full bg-white px-[13px] text-[13px] font-semibold disabled:opacity-60"
+                      className="flex min-w-[76px] items-center justify-center rounded-full bg-white px-[22px] text-[13px] font-semibold disabled:opacity-60"
                       style={{ minHeight: 34, height: 34, boxShadow: "0 2px 10px rgba(31,38,60,0.12), inset 0 1px 0 rgba(255,255,255,0.9)" }}
                     >
-                      <Icon name="share" size={15} strokeWidth={1.7} />
                       导出
                     </button>
                   </span>
@@ -4239,121 +4796,118 @@ export function App() {
               {poolEmpty ? (
                 emptyGuide({ compact: true })
               ) : weekDays.length > 0 ? (
-                <div className="group-card overflow-hidden">
+                <div className="group-card overflow-hidden px-[6px] py-[6px]">
                   {weekDays.map((day, dayIndex) => {
                     const expanded = expandedDay === dayIndex;
                     const isToday = dayIndex === info.weekdayIndex;
                     const dateNum = Number(addDaysKey(addDaysKey(info.date, -info.weekdayIndex), dayIndex).slice(8, 10));
-                    const mealLabels = day.meals.map((meal) => {
-                      // 客户套餐一周行露蛋白菜名（煮鸡蛋/凉拌鸡丝/
-                      // 去皮鸡腿），整套三样名太长会截断；系统套餐
-                      // 露菜名。都与套餐库对得上。
-                      const combo = meal.comboName
-                        ? combos.find((c) => c.name === meal.comboName && c.mealType === meal.mealType)
-                        : undefined;
-                      const proteinItem = combo
-                        ? combo.items
-                            .filter((i) => i.state === "normal" && zoneOf(i.category) === "蛋白质")
-                            .sort((a, b) => b.protein - a.protein)[0]
-                        : undefined;
-                      return {
-                        meal,
-                        name:
-                          combo && !combo.isPreset
-                            ? (proteinItem?.label ?? mealMainProteinName(meal))
-                            : meal.comboName
-                              ? cleanComboDisplayName(meal.comboName)
-                              : mealMainProteinName(meal),
-                      };
-                    });
-                    const daySummary = mealLabels
-                      .map(({ meal, name }) => `${MEAL_LABEL[meal.mealType as MealType]}${name}`)
+                    // 一周收起态每天只一行主要（2026-12-29 用户定，预览 week2）：
+                    // 早取套餐第一道、午取套餐中间那道蛋白主菜、晚取第一道，
+                    // 菜名与我的套餐逐字一致；点开展开三餐完整菜+量+换一换。
+                    const summaryParts = day.meals
+                      .map((meal) => {
+                        const parts = mealDisplayParts(meal, combos, recipes);
+                        const pick =
+                          meal.mealType === "lunch"
+                            ? parts[Math.floor(parts.length / 2)]
+                            : parts[0];
+                        return { meal, name: pick?.name ?? "" };
+                      })
+                      .filter((s) => s.name);
+                    const daySummary = summaryParts
+                      .map(({ meal, name }) => `${MEAL_SHORT[meal.mealType as MealType]} ${name}`)
                       .join("，");
                     return (
                       <div key={day.dayLabel} className="relative">
                         <button
                           type="button"
-                          aria-label={`${expanded ? "收起" : "展开"}${day.dayLabel}菜单${isToday ? "，今天" : ""}${daySummary ? `：${daySummary}` : ""}`}
+                          aria-label={`${expanded ? "收起" : "展开"}${day.dayLabel}菜单${isToday ? "，今天" : ""}${daySummary ? `：${daySummary}` : ""}，共${fmt(day.kcal)}千卡`}
                           aria-expanded={expanded}
                           onClick={() => setExpandedDay(expanded ? -1 : dayIndex)}
-                          className="flex w-full items-center gap-[9px] px-[12px] py-[10px] text-left"
-                          style={{ minHeight: 72 }}
+                          className="flex h-[54px] w-full items-center gap-[7px] rounded-full px-[6px] text-left min-[420px]:gap-[9px] min-[420px]:px-[7px]"
+                          style={{ minHeight: 54, background: "transparent" }}
                         >
-                          <span className="relative shrink-0">
+                          <span
+                            aria-hidden
+                            className="relative flex h-[36px] w-[36px] shrink-0 flex-col items-center justify-center rounded-full min-[420px]:h-[40px] min-[420px]:w-[40px]"
+                            style={{ background: "#ffffff", color: "var(--ink)" }}
+                          >
                             <span
-                              aria-hidden
-                              className="flex h-[42px] w-[42px] flex-col items-center justify-center rounded-full"
-                              style={{
-                                background: "#ffffff",
-                                color: "var(--ink)",
-                              }}
+                              className="text-[10.5px] font-medium leading-none tabular-nums"
+                              style={{ color: "var(--dim)" }}
                             >
-                              <span
-                                className="text-[10.5px] font-medium leading-none tabular-nums"
-                                style={{ color: "var(--dim)" }}
-                              >
-                                {dateNum}
-                              </span>
-                              <span className="mt-[3px] text-[13.5px] font-bold leading-none">{day.dayLabel}</span>
+                              {dateNum}
                             </span>
+                            <span className="mt-[3px] text-[13px] font-bold leading-none">{day.dayLabel}</span>
                             {isToday && (
                               <span
-                                aria-hidden
-                                className="absolute right-[2px] top-[2px] h-[8px] w-[8px] rounded-full"
-                                style={{ background: "#eda93c", boxShadow: "0 0 0 1.5px var(--group)" }}
+                                className="absolute right-[1px] top-[1px] h-[7px] w-[7px] rounded-full"
+                                style={{ background: "#f59e0b" }}
                               />
                             )}
                           </span>
-                          <span className="flex min-w-0 flex-1 items-start gap-x-[5px] overflow-hidden">
-                            {mealLabels.map(({ meal, name }) => (
-                              <span key={meal.mealType} className="flex min-w-0 items-baseline gap-[4px]">
-                                <span className="shrink-0 text-[11.5px]" style={{ color: "var(--dim)" }}>
-                                  {MEAL_SHORT[meal.mealType as MealType]}
+                          <span
+                            className="flex min-w-0 flex-1 items-baseline gap-[6px] text-[12px] leading-[1.35] min-[420px]:text-[13px]"
+                            style={{ color: "#6e6e73" }}
+                          >
+                            <span className="min-w-0 truncate">
+                              {summaryParts.map(({ meal, name }, i) => (
+                                <span key={meal.mealType} className="whitespace-nowrap">
+                                  {i > 0 && (
+                                    <span className="mx-[3px]" style={{ color: "#c7c7cc" }}>
+                                      ·
+                                    </span>
+                                  )}
+                                  {MEAL_SHORT[meal.mealType as MealType]} {name}
                                 </span>
-                                <span className="min-w-0 text-[12px] font-semibold leading-[1.3] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden break-all">
-                                  {name}
-                                </span>
-                              </span>
-                            ))}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-[6px]">
-                            <span className="text-right">
-                              <span className="block text-[17px] font-bold leading-[1.2] tabular-nums">{fmt(day.kcal)}</span>
+                              ))}
                             </span>
                           </span>
-                          <FoldChevron open={expanded} />
+                          <span className="shrink-0 text-[16.5px] font-bold leading-[1.2] tabular-nums min-[420px]:text-[18px]">
+                            {fmt(day.kcal)}
+                          </span>
+                          <span
+                            aria-hidden
+                            className="shrink-0 transition-transform duration-300"
+                            style={{
+                              color: "#c7c7cc",
+                              transform: expanded ? "rotate(90deg)" : "rotate(0deg)",
+                            }}
+                          >
+                            <Icon name="chevron" size={14} />
+                          </span>
                         </button>
                         {dayIndex < weekDays.length - 1 && !expanded && (
-                          <span aria-hidden className="absolute bottom-0 left-[70px] right-0" style={{ borderBottom: "1px solid var(--hairline)" }} />
+                          <span
+                            aria-hidden
+                            className="absolute bottom-0 left-[55px] right-[14px] min-[420px]:left-[62px]"
+                            style={{ borderBottom: "1px solid var(--hairline)" }}
+                          />
                         )}
                         <Collapse open={expanded}>
-                          <div className="px-1 pb-2">
-                            {day.meals.map((meal, i) => (
+                          <div className="space-y-[8px] pb-[6px] pt-[4px]">
+                            {day.meals.map((meal) => (
                               <MealRow
-                                compact
                                 key={meal.mealType}
                                 meal={meal}
                                 combos={combos}
                                 recipes={recipes}
-                                last={i === day.meals.length - 1}
                                 swapLabel={`换一换${day.dayLabel}${MEAL_LABEL[meal.mealType as MealType]}`}
                                 swapping={swapWeekMeal.isPending && swapWeekMeal.variables?.dayIndex === dayIndex && swapWeekMeal.variables?.mealType === meal.mealType}
                                 swapDisabled={swapWeekMeal.isPending || redrawDay.isPending}
                                 onSwap={() => swapWeekMeal.mutate({ dayIndex, mealType: meal.mealType as MealType })}
                               />
                             ))}
-                            <div className="px-3 pt-1.5">
-                              <button
-                                type="button"
-                                aria-label={`重抽${day.dayLabel}整天`}
-                                onClick={() => redrawDay.mutate(dayIndex)}
-                                disabled={redrawDay.isPending || swapWeekMeal.isPending}
-                                className="w-full rounded-full bg-white py-2 text-[13px] font-medium disabled:opacity-60"
-                                style={{ minHeight: 38, boxShadow: "0 1px 6px rgba(0,0,0,0.08)" }}
-                              >
-                                {redrawDay.isPending && redrawDay.variables === dayIndex ? "重抽中…" : `重抽${day.dayLabel}整天`}
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              aria-label={`重抽${day.dayLabel}整天`}
+                              onClick={() => redrawDay.mutate(dayIndex)}
+                              disabled={redrawDay.isPending || swapWeekMeal.isPending}
+                              className="h-[46px] w-full rounded-[20px] bg-white text-[14.5px] font-semibold disabled:opacity-60"
+                              style={{ minHeight: 46, boxShadow: "0 1px 6px rgba(31,38,60,0.05)" }}
+                            >
+                              {redrawDay.isPending && redrawDay.variables === dayIndex ? "重抽中…" : `重抽${day.dayLabel}整天`}
+                            </button>
                           </div>
                         </Collapse>
                       </div>
@@ -4368,11 +4922,6 @@ export function App() {
                   actionLabel={generateWeek.isPending ? "生成中…" : "随机生成一周"}
                   onAction={() => generateWeek.mutate(draft)}
                 />
-              )}
-              {!poolEmpty && (
-                <p className="mt-[9px] text-center text-[12px]" style={{ color: "var(--dim)" }}>
-                  计划会自动保存 · 营养数字为估算
-                </p>
               )}
             </section>
 
@@ -4583,7 +5132,7 @@ export function App() {
                   setConfirm({
                     title: `删除套餐「${combo.name}」？`,
                     body: combo.isPreset
-                      ? "这是系统套餐，删了不会再回来，也不再参与抽一顿和一周生成。想找回在套餐页「去除 / 恢复系统套餐」里恢复。已排进一周/今日的餐单不动。"
+                      ? "这是系统套餐，删了不会再回来，也不再参与抽一顿和一周生成。想找回在套餐页「去除 / 恢复系统套餐」里恢复。已排进一周/今日的会按剩下的套餐重新安排，没有可换的就空着。"
                       : "删除后这套搭配不会再参与抽一顿和一周生成。自建套餐删了不能恢复。",
                     action: "删除",
                     run: () => deleteCombo.mutate(combo.id),
@@ -4825,27 +5374,31 @@ export function App() {
                   ))}
                   <p className="mt-2 text-[12px]" style={{ color: "var(--dim)" }}>抽取中…</p>
                 </div>
-              ) : drawn ? (
+              ) : liveDrawn ? (
                 <div className="slot-pop">
                   <div className="flex items-baseline justify-between gap-3">
-                    <h2 className="text-[17px] font-bold leading-[1.3]">{MEAL_LABEL[drawn.mealType as MealType]}就吃这个</h2>
+                    <h2 className="text-[17px] font-bold leading-[1.3]">{MEAL_LABEL[liveDrawn.mealType as MealType]}就吃这个</h2>
                     <span className="text-[16px] font-bold tabular-nums">
-                      {fmt(drawn.kcal)}
+                      {fmt(liveDrawn.kcal)}
                       <span className="ml-1 text-[12px] font-normal tabular-nums" style={{ color: "var(--dim)" }}>
                         / 约 {drawBudget} kcal
                       </span>
                     </span>
                   </div>
                   <ul className="mt-3">
-                    {mealDishRows(drawn, combos, recipes).map((row, i, rows) => {
+                    {mealDishRows(liveDrawn, combos, recipes).map((row, i, rows) => {
                       const isLocked = row.items.length > 0 && row.items.every((item) => locked.has(item.foodId));
                       const tileItem =
                         row.items.find((item) => zoneOf(item.category) === "蛋白质") ?? row.items[0];
                       const rowKcal = row.items.reduce((a, item) => a + item.kcal, 0);
-                      const sub =
-                        row.items.length === 1 && row.slot
-                          ? `${row.slot} · ${row.items[0]?.grams}g`
-                          : row.slot;
+                      const sub = row.slot;
+                      const part = mealDisplayParts(liveDrawn, combos, recipes)[i];
+                      const qty =
+                        part && part.name === row.name
+                          ? part.qty
+                          : row.items.length === 1 && row.items[0]
+                            ? qtyTextForItem(row.items[0], row.name)
+                            : `${Math.round(row.items.reduce((a, item) => a + item.grams, 0))}g`;
                       return (
                         <li
                           key={`${row.name}-${i}`}
@@ -4853,7 +5406,10 @@ export function App() {
                         >
                           {tileItem && <CategoryTile category={tileItem.category} name={tileItem.name} size={38} />}
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[15px] font-semibold leading-snug">{row.name}</span>
+                            <ComboLine
+                              parts={[{ name: row.name, qty }]}
+                              className="block text-[15px] font-semibold leading-snug"
+                            />
                             {sub && (
                               <span className="block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
                                 {sub}
@@ -4889,7 +5445,7 @@ export function App() {
                     })}
                   </ul>
                   <p className="mt-3 text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-                    蛋白 {drawn.protein}g · 碳水 {drawn.carbs}g · 脂肪 {drawn.fat}g
+                    蛋白 {liveDrawn.protein}g · 碳水 {liveDrawn.carbs}g · 脂肪 {liveDrawn.fat}g
                     {locked.size > 0 ? " · 已锁定的再抽时保留" : " · 点锁可以留住喜欢的那样"}
                   </p>
                 </div>
@@ -4912,10 +5468,10 @@ export function App() {
               className="w-full rounded-full bg-[var(--ink)] h-[50px] text-[16px] font-semibold text-white disabled:opacity-60"
               style={{ minHeight: 50, boxShadow: "0 10px 26px rgba(0,0,0,0.18)" }}
             >
-              {rolling ? "抽取中…" : !poolEmpty && drawn ? "不想吃，再抽一次" : `抽一顿${MEAL_LABEL[drawType]}`}
+              {rolling ? "抽取中…" : !poolEmpty && liveDrawn ? "不想吃，再抽一次" : `抽一顿${MEAL_LABEL[drawType]}`}
             </button>
 
-            {!poolEmpty && drawn && !rolling && (
+            {!poolEmpty && liveDrawn && !rolling && (
               <section className="group-card p-4" aria-label="保存这顿">
                 <p className="text-[14px] font-semibold">把这顿存到哪里？</p>
                 <div className="mt-3 grid grid-cols-2 gap-3">
@@ -4926,7 +5482,7 @@ export function App() {
                     className="rounded-full bg-[var(--ink)] py-3 text-[14px] font-semibold text-white disabled:opacity-60"
                     style={{ minHeight: 46 }}
                   >
-                    存入今日{MEAL_LABEL[drawn.mealType as MealType]}
+                    存入今日{MEAL_LABEL[liveDrawn.mealType as MealType]}
                   </button>
                   <button
                     type="button"
@@ -4966,6 +5522,7 @@ export function App() {
           <NutritionPage
             foods={foods}
             combos={combos}
+            recipes={recipes}
             calorieGoal={data.settings.calorieGoal}
             page={nutritionPage}
             onPage={setNutritionPage}
@@ -4974,45 +5531,87 @@ export function App() {
           />
         )}
 
-        {tab === "mine" && !showWeight && !showNutrition && (
+        {tab === "mine" && !showWeight && !showNutrition && minePage === "diet" && (
+          <DietSettingsPage
+            settings={data.settings}
+            savingDefault={saveSettings.isPending}
+            onBack={() => setMinePage("main")}
+            onSetting={(kind) => setMineSetting(kind)}
+            onRestore={askRestore}
+            onSaveDefault={() => saveSettings.mutate(draft)}
+          />
+        )}
+
+        {tab === "mine" && !showWeight && !showNutrition && minePage === "help" && (
+          <HelpPage
+            feedback={data.feedback}
+            submitting={submitFeedback.isPending}
+            onBack={() => setMinePage("main")}
+            onSubmit={async (text) => {
+              try {
+                await submitFeedback.mutateAsync(text);
+                return true;
+              } catch {
+                return false;
+              }
+            }}
+            onDelete={(id) => deleteFeedback.mutate(id)}
+          />
+        )}
+
+        {tab === "mine" && !showWeight && !showNutrition && minePage === "settings" && (
+          <SettingsPage
+            appearance={appearance}
+            foodsCount={foods.length}
+            combosCount={combos.length}
+            onBack={() => setMinePage("main")}
+            onAppearance={() => setShowAppearance(true)}
+            onDiet={() => setMinePage("diet")}
+            onWeight={() => setShowWeight(true)}
+            onNutrition={() => setShowNutrition(true)}
+            onRestore={askRestore}
+          />
+        )}
+
+        {tab === "mine" && !showWeight && !showNutrition && minePage === "main" && (
           <div className="rise-in space-y-[12px]">
             <header className="flex items-start justify-between gap-3 pt-[2px]">
-              <h1 className="text-[28px] font-bold leading-[1.1] tracking-tight">我的</h1>
+              <h1 className="text-[32px] font-bold leading-[1.1] tracking-tight">我的</h1>
             </header>
 
             <section className="flex items-center gap-[14px]" aria-label="个人信息">
               <span className="relative shrink-0">
                 <span
                   aria-hidden
-                  className="flex h-[64px] w-[64px] items-center justify-center text-[26px] font-semibold"
+                  className="flex h-[62px] w-[62px] items-center justify-center text-[28px] font-semibold"
                   style={{ borderRadius: 20, background: "var(--tile)", color: "var(--tile-ink)" }}
                 >
                   M
                 </span>
                 <span
                   aria-hidden
-                  className="absolute -bottom-[3px] -right-[3px] flex h-[22px] w-[22px] items-center justify-center rounded-full text-white"
+                  className="absolute -bottom-[4px] -right-[4px] flex h-[24px] w-[24px] items-center justify-center rounded-full text-white"
                   style={{ background: "var(--ink)", border: "2px solid #ffffff" }}
                 >
-                  <Icon name="pencil" size={11} strokeWidth={2} />
+                  <Icon name="pencil" size={12} strokeWidth={2} />
                 </span>
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-[21px] font-bold leading-[1.2]">
+                <p className="text-[25px] font-bold leading-[1.2]">
                   你好，
                   {(() => {
                     const h = new Date().getHours();
                     return h >= 5 && h < 11 ? "上午好" : h >= 11 && h < 13 ? "中午好" : h >= 13 && h < 18 ? "下午好" : h >= 18 && h < 23 ? "晚上好" : "夜深了";
                   })()}
                 </p>
-                <p className="mt-[2px] text-[13px] leading-[1.25] tabular-nums" style={{ color: "var(--dim)" }}>
+                <p className="mt-[3px] text-[14px] leading-[1.25] tabular-nums" style={{ color: "var(--dim)" }}>
                   目标 {fmt(goal)} kcal · {data.settings.mealsPerDay === 2 ? "两餐" : "三餐"} · {PREFERENCE_LABEL[data.settings.preference]}
                 </p>
               </div>
             </section>
 
             <section
-              className="overflow-hidden rounded-[26px]"
+              className="overflow-hidden rounded-[24px]"
               style={{ boxShadow: "0 10px 30px rgba(160,124,63,0.14)", border: "1px solid rgba(160,124,63,0.14)" }}
               aria-label="本周计划"
             >
@@ -5026,9 +5625,9 @@ export function App() {
                   ))}
                 </svg>
                 <div className="relative flex items-center gap-[8px]">
-                  <span className="text-[16px] font-bold" style={{ color: "#5c4a26" }}>本周计划</span>
+                  <span className="text-[16.5px] font-bold" style={{ color: "#5c4a26" }}>本周计划</span>
                   <span
-                    className="rounded-full px-[10px] py-[2px] text-[12px] font-bold leading-[1.35] tabular-nums text-white"
+                    className="rounded-full px-[9px] py-[1px] text-[12px] font-bold leading-[1.35] tabular-nums text-white"
                     style={{ background: "#6b5636" }}
                   >
                     {plannedDays} / 7
@@ -5037,17 +5636,17 @@ export function App() {
                     type="button"
                     aria-label="查看一周计划"
                     onClick={() => setTab("week")}
-                    className="ml-auto flex items-center gap-[2px] text-[13px] font-medium"
-                    style={{ color: "#8a7a5c", minHeight: 36 }}
+                    className="ml-auto flex items-center gap-[2px] text-[13.5px] font-medium"
+                    style={{ color: "#8a7a5c", minHeight: 24 }}
                   >
                     查看一周
-                    <Icon name="chevron" size={13} />
+                    <Icon name="chevron" size={14} />
                   </button>
                 </div>
-                <p className="relative mt-[2px] text-[24px] font-bold leading-[1.25]" style={{ color: "#4a3d22" }}>
+                <p className="relative mt-[4px] text-[27px] font-bold leading-[1.25]" style={{ color: "#4a3d22" }}>
                   {plannedDays > 0 ? `${plannedDays} 天已安排` : "还没有安排"}
                 </p>
-                <p className="relative mt-[2px] text-[12.5px] leading-[1.3] tabular-nums" style={{ color: "#8a7a5c" }}>
+                <p className="relative mt-[3px] text-[13.5px] leading-[1.3] tabular-nums" style={{ color: "#8a7a5c" }}>
                   {weekDays.length > 0
                     ? `日均 ${fmt(weekAvg)} kcal · 蛋白达标 ${proteinDays} 天`
                     : "生成一周菜单后，这里会显示安排进度"}
@@ -5057,14 +5656,14 @@ export function App() {
                 type="button"
                 aria-label={weight.current ? `体重记录，当前 ${fmtKg(weight.current.weightKg)} 公斤，查看体重趋势` : "体重记录，未记录，开始记录体重"}
                 onClick={() => setShowWeight(true)}
-                className="flex w-full items-center gap-[10px] bg-white px-[18px] text-left"
-                style={{ minHeight: 52 }}
+                className="flex w-full items-center gap-[12px] bg-white px-[18px] text-left"
+                style={{ minHeight: 54 }}
               >
                 <span style={{ color: "var(--gold)" }}>
-                  <Icon name="target" size={21} strokeWidth={1.7} />
+                  <Icon name="target" size={22} strokeWidth={1.6} />
                 </span>
-                <span className="flex-1 text-[15px] font-medium">体重记录</span>
-                <span className="shrink-0 text-[13.5px] tabular-nums" style={{ color: "var(--dim)" }}>
+                <span className="flex-1 text-[16.5px] font-medium">体重记录</span>
+                <span className="shrink-0 text-[14px] tabular-nums" style={{ color: "var(--dim)" }}>
                   {weight.current
                     ? `${fmtKg(weight.current.weightKg)} kg · ${
                         weight.goalDiff !== null
@@ -5075,7 +5674,7 @@ export function App() {
                       }`
                     : "未记录 · 开始记录"}
                 </span>
-                <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
+                <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={16} /></span>
               </button>
             </section>
 
@@ -5085,15 +5684,15 @@ export function App() {
                 aria-label={`我的套餐，${combos.length}套，去食物库查看`}
                 onClick={() => { setLibView("combos"); setTab("library"); }}
                 className="group-card px-[16px] py-[13px] text-left"
-                style={{ minHeight: 92 }}
+                style={{ minHeight: 92, borderRadius: 22 }}
               >
                 <span className="flex items-center justify-between">
-                  <span className="text-[16px] font-bold">我的套餐</span>
-                  <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
+                  <span className="text-[16.5px] font-bold">我的套餐</span>
+                  <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={16} /></span>
                 </span>
-                <span className="mt-[14px] flex items-end justify-between">
-                  <Icon name="cloche" size={30} strokeWidth={1.5} />
-                  <span className="text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>{combos.length} 套</span>
+                <span className="mt-[12px] flex items-end justify-between">
+                  <Icon name="cloche" size={30} strokeWidth={1.4} />
+                  <span className="text-[13.5px] tabular-nums" style={{ color: "var(--dim)" }}>{combos.length} 套</span>
                 </span>
               </button>
               <button
@@ -5101,124 +5700,38 @@ export function App() {
                 aria-label={`外观，当前${APPEARANCE_LABEL[appearance]}，点按选择主题`}
                 onClick={() => setShowAppearance(true)}
                 className="group-card px-[16px] py-[13px] text-left"
-                style={{ minHeight: 92 }}
+                style={{ minHeight: 92, borderRadius: 22 }}
               >
                 <span className="flex items-center justify-between">
-                  <span className="text-[16px] font-bold">外观</span>
-                  <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
+                  <span className="text-[16.5px] font-bold">外观</span>
+                  <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={16} /></span>
                 </span>
-                <span className="mt-[14px] flex items-end justify-between">
+                <span className="mt-[12px] flex items-end justify-between">
                   <span className="flex items-center">
-                    <Icon name="palette" size={26} strokeWidth={1.5} />
-                    <span aria-hidden className="ml-[8px] flex">
+                    <Icon name="palette" size={28} strokeWidth={1.4} />
+                    <span aria-hidden className="ml-[10px] flex">
                       <span className="h-[22px] w-[22px] rounded-full" style={{ background: "#1d1d1f", border: "2px solid #f5f5f7" }} />
-                      <span className="-ml-[8px] h-[22px] w-[22px] rounded-full" style={{ background: "#a8ddd8", border: "2px solid #f5f5f7" }} />
-                      <span className="-ml-[8px] h-[22px] w-[22px] rounded-full" style={{ background: "#f5c6d4", border: "2px solid #f5f5f7" }} />
+                      <span className="-ml-[9px] h-[22px] w-[22px] rounded-full" style={{ background: "#a8ddd8", border: "2px solid #f5f5f7" }} />
+                      <span className="-ml-[9px] h-[22px] w-[22px] rounded-full" style={{ background: "#f5c6d4", border: "2px solid #f5f5f7" }} />
                     </span>
                   </span>
-                  <span className="text-[13px]" style={{ color: "var(--dim)" }}>{APPEARANCE_LABEL[appearance]}</span>
+                  <span className="text-[13.5px]" style={{ color: "var(--dim)" }}>{APPEARANCE_LABEL[appearance]}</span>
                 </span>
               </button>
             </div>
 
-            <button
-              type="button"
-              aria-label={`系统内容，系统套餐${systemImport.combos ? "已导入" : "未导入"}，点按选择导入`}
-              onClick={() => setShowImportSheet(true)}
-              className="group-card flex w-full items-center gap-[12px] px-[18px] text-left"
-              style={{ minHeight: 58 }}
-            >
-              <Icon name="download" size={22} strokeWidth={1.55} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15.5px] font-semibold leading-[1.3]">系统内容</span>
-                <span className="block truncate text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
-                  系统套餐{systemImport.combos ? "已导入" : "未导入"}
-                </span>
-              </span>
-              <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
-            </button>
-
-            <button
-              type="button"
-              aria-label={`营养依据，${foods.length}种食材、${combos.length}套套餐与搭配算法来源，点按查看`}
-              onClick={() => setShowNutrition(true)}
-              className="group-card flex w-full items-center gap-[12px] px-[18px] text-left"
-              style={{ minHeight: 58 }}
-            >
-              <Icon name="info" size={22} strokeWidth={1.55} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15.5px] font-semibold leading-[1.3]">营养依据</span>
-                <span className="block truncate text-[12.5px] tabular-nums" style={{ color: "var(--dim)" }}>
-                  {foods.length}种食材 · {combos.length}套套餐 · 搭配算法与来源
-                </span>
-              </span>
-              <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
-            </button>
-
-            <section className="group-card overflow-hidden" aria-label="设置">
-              {(
-                [
-                  { kind: "calorie" as const, icon: "flame", label: "每日热量目标", value: `${fmt(data.settings.calorieGoal)} kcal` },
-                  { kind: "meals" as const, icon: "utensils", label: "餐数", value: data.settings.mealsPerDay === 2 ? "两餐" : "三餐" },
-                  { kind: "preference" as const, icon: "sliders", label: "饮食偏好", value: PREFERENCE_LABEL[data.settings.preference] },
-                  { kind: "mode" as const, icon: "shuffle", label: "搭配模式", value: PAIRING_LABEL[data.settings.pairingMode] },
-                  {
-                    kind: "exclude" as const,
-                    icon: "ban",
-                    label: "忌口",
-                    value: data.settings.excludeTags.length > 0 ? data.settings.excludeTags.map((t) => (t === "辣" ? "不吃辣" : t)).join(" · ") : "无",
-                  },
-                  { kind: "repeat" as const, icon: "repeat", label: "重复上限", value: `同一食物 ≤ ${data.settings.maxRepeat} 次` },
-                ]
-              ).map((row) => (
-                <button
-                  key={row.kind}
-                  type="button"
-                  aria-label={`${row.label}，当前${row.value}，点按修改`}
-                  onClick={() => setMineSetting(row.kind)}
-                  className="flex w-full items-center gap-[12px] px-[18px] text-left"
-                  style={{ minHeight: 54 }}
-                >
-                  <Icon name={row.icon} size={21} strokeWidth={1.55} />
-                  <span className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch" style={{ borderBottom: "1px solid var(--hairline)" }}>
-                    <span className="shrink-0 text-[15px]">{row.label}</span>
-                    <span className="min-w-0 flex-1 truncate text-right text-[13.5px] tabular-nums" style={{ color: "var(--dim)" }}>{row.value}</span>
-                    <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
-                  </span>
-                </button>
-              ))}
-              <button
-                type="button"
-                aria-label="恢复默认食物库"
-                onClick={askRestore}
-                className="flex w-full items-center gap-[12px] px-[18px] text-left"
-                style={{ minHeight: 54 }}
-              >
-                <Icon name="refresh" size={21} strokeWidth={1.55} />
-                <span className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch" style={{ borderBottom: "1px solid var(--hairline)" }}>
-                  <span className="flex-1 text-[15px]">恢复默认食物库</span>
-                  <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-label="保存为默认设置，把一周页当前条件保存为默认"
-                onClick={() => saveSettings.mutate(draft)}
-                disabled={saveSettings.isPending}
-                className="flex w-full items-center gap-[12px] px-[18px] text-left disabled:opacity-60"
-                style={{ minHeight: 54 }}
-              >
-                <Icon name="bookmark" size={21} strokeWidth={1.55} />
-                <span className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch">
-                  <span className="flex-1 text-[15px]">{saveSettings.isPending ? "保存中…" : "保存为默认设置"}</span>
-                  <span style={{ color: "#c7c7cc" }}><Icon name="chevron" size={15} /></span>
-                </span>
-              </button>
+            <section className="group-card overflow-hidden" style={{ borderRadius: 22 }} aria-label="饮食设置、帮助与反馈、设置与营养依据">
+              <MineRow icon="utensils" label="饮食设置" ariaLabel="饮食设置" onClick={() => setMinePage("diet")} />
+              <MineRow icon="help" label="帮助与反馈" ariaLabel="帮助与反馈" onClick={() => setMinePage("help")} />
+              <MineRow icon="gear" label="设置" ariaLabel="设置" onClick={() => setMinePage("settings")} />
+              <MineRow
+                icon="book"
+                label="营养依据"
+                last
+                ariaLabel={`营养依据，${foods.length}种食材、${combos.length}套套餐与搭配算法来源，点按查看`}
+                onClick={() => setShowNutrition(true)}
+              />
             </section>
-
-            <p className="px-[6px] text-center text-[11.5px] leading-relaxed" style={{ color: "var(--dim)" }}>
-              热量与营养为常见份量估算，仅供日常参考，不构成医疗或营养处方建议。
-            </p>
           </div>
         )}
       </main>
@@ -5245,7 +5758,7 @@ export function App() {
                 type="button"
                 aria-label={item.label}
                 aria-current={active ? "page" : undefined}
-                onClick={() => { setShowWeight(false); setShowNutrition(false); if (item.tab === "draw" && tab !== "draw") setDrawType(mealTypeByTime()); setTab(item.tab); }}
+                onClick={() => { setShowWeight(false); setShowNutrition(false); setMinePage("main"); if (item.tab === "draw" && tab !== "draw") setDrawType(mealTypeByTime()); setTab(item.tab); }}
                 className="flex flex-1 items-center justify-center transition-colors"
                 style={{
                   minHeight: 40,
@@ -5447,7 +5960,7 @@ export function App() {
                   setRecipeDetailId(null);
                   setConfirm({
                     title: `删除我的食谱「${combo.name}」？`,
-                    body: "这是你自己添加的，删了就没了，也不再参与今日、一周和抽一顿。已排进一周/今日的餐单不动。",
+                    body: "这是你自己添加的，删了就没了，也不再参与今日、一周和抽一顿。已排进一周/今日的会按剩下的套餐重新安排，没有可换的就空着。",
                     action: "删除",
                     run: () => deleteCombo.mutate(combo.id),
                   });
@@ -5457,7 +5970,7 @@ export function App() {
                   setRecipeDetailId(null);
                   setConfirm({
                     title: `删除系统食谱「${recipe.name}」？`,
-                    body: "删了不会再回来，对应系统套餐一起删，也不再参与生成和冰箱推荐。你自己收藏/自建的套餐不动。想找回在食谱页「去除 / 恢复系统食谱」里恢复。已排进一周/今日的餐单不动。",
+                    body: "删了不会再回来，对应系统套餐一起删，也不再参与生成和冰箱推荐。你自己收藏/自建的套餐不动。想找回在食谱页「去除 / 恢复系统食谱」里恢复。已排进一周/今日的会按剩下的套餐重新安排，没有可换的就空着。",
                     action: "删除",
                     run: () => deleteSystemRecipe.mutate(recipe.id),
                   });
@@ -5809,6 +6322,7 @@ const BLOGGER_CONSENSUS: string[] = [
 function NutritionPage({
   foods,
   combos,
+  recipes,
   calorieGoal,
   page,
   onPage,
@@ -5817,6 +6331,7 @@ function NutritionPage({
 }: {
   foods: Food[];
   combos: Combo[];
+  recipes: Recipe[];
   calorieGoal: number;
   page: number;
   onPage: (page: number) => void;
@@ -6175,9 +6690,8 @@ function NutritionPage({
                         style={{ borderBottom: "1px solid var(--hairline)", contentVisibility: "auto", containIntrinsicSize: "auto 76px" }}
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-[16px] font-bold leading-[1.35]">{combo.name}</p>
-                          <p className="mt-[2px] text-[13px] leading-[1.5] tabular-nums" style={{ color: "var(--dim)" }}>
-                            {active.map((i) => `${i.name}${fmt(Math.round(i.grams))}g`).join("、")}
+                          <p className="text-[16px] font-bold leading-[1.35]">
+                            <ComboLine parts={comboDisplayParts(combo, recipes)} />
                           </p>
                           <p className="mt-[1px] text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
                             {combo.source} · 碳水 {fmt1(carbs)}g · 脂肪 {fmt1(fat)}g · 纤维 {fmt1(fiber)}g
@@ -7250,10 +7764,7 @@ const RECIPE_TINT: Record<MealType, { bg: string; ink: string }> = {
 };
 
 function recipeItemLabel(item: ComboItem): string {
-  if (item.name === "鸡蛋" && item.grams % 50 === 0) return `鸡蛋 ${item.grams / 50}个`;
-  const unit = /牛奶|豆浆/.test(item.name) ? "ml" : "g";
-  const name = item.name.replace(/（去皮）|（无糖）|（干）|（熟）|（水浸）|（鲜）|（水发）/g, "");
-  return `${name} ${item.grams}${unit}`;
+  return partsText([itemDisplayPart(item)]);
 }
 
 /** 套餐对应的食谱：先按菜名+餐次，再按食材集合匹配；自建套餐无对应返回 null。 */
@@ -7279,7 +7790,7 @@ function syntheticRecipe(combo: Combo, foods: Food[]): Recipe {
     Math.round(items.reduce((a, i) => a + i[key], 0) * 10) / 10;
   return {
     id: `combo-${combo.id}`,
-    name: combo.name,
+    name: comboPartsText(combo),
     mealType: combo.mealType as MealType,
     tags: [],
     dishItems,
@@ -7439,12 +7950,9 @@ function RecipeList({
               >
                 <RecipeTile mealType={recipe.mealType} image={recipeImage(recipe)} alt="" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[16px] font-bold leading-snug">{recipe.name}</span>
+                  <span className="block text-[16px] font-bold leading-snug">{recipe.name}</span>
                   <span className="mt-0.5 block truncate text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
                     我添加的 · {MEAL_LABEL[recipe.mealType]}
-                  </span>
-                  <span className="mt-0.5 text-[12.5px] leading-snug tabular-nums [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden" style={{ color: "#3a3a3c" }}>
-                    {recipe.dishItems.map(recipeItemLabel).join(" · ")}
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
@@ -7953,19 +8461,21 @@ function FridgeView({
             <div className="mb-[18px]">
               <h3 className="mb-[10px] px-[2px] text-[15px] font-bold">套餐推荐 · 碳水+蛋白成品菜+蔬菜</h3>
               <div className="space-y-[10px]">
-                {comboVisible.map(({ combo, items, have, missing }) => {
+                {comboVisible.map(({ combo, have, missing }) => {
                   const meal = combo.mealType as MealType;
                   const ready = missing.length === 0;
                   const recipe = recipeForCombo(recipes, combo);
+                  const parts = comboDisplayParts(combo, recipes);
+                  const partsLabel = partsText(parts);
                   return (
-                    <section key={combo.id} className="group-card" aria-label={`冰箱推荐套餐 ${combo.name}`}>
+                    <section key={combo.id} className="group-card" aria-label={`冰箱推荐套餐 ${partsLabel}`}>
                       <div className="flex gap-3 px-3.5 pt-3">
                         <RecipeTile mealType={meal} size={60} image={comboImageSrc(combo, recipes)} alt={recipe ? `${recipe.name}成品菜图` : `${combo.name}成品图`} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start gap-2">
                             <button
                               type="button"
-                              aria-label={`看${combo.name}搭配，冰箱已有${have.map((i) => fridgeCore(i.name)).join("、")}${ready ? "，能直接做" : `，缺${missing.map((i) => fridgeCore(i.name)).join("、")}`}`}
+                              aria-label={`看${partsLabel}搭配，冰箱已有${have.map((i) => fridgeCore(i.name)).join("、")}${ready ? "，能直接做" : `，缺${missing.map((i) => fridgeCore(i.name)).join("、")}`}`}
                               onClick={() => onOpenCombo(combo)}
                               className="flex min-w-0 flex-1 items-center gap-2 text-left"
                               style={{ minHeight: 28 }}
@@ -7973,7 +8483,7 @@ function FridgeView({
                               <span className="shrink-0 rounded-full bg-white px-2 py-[2px] text-[11px] font-medium" style={{ color: "var(--dim)" }}>
                                 {MEAL_LABEL[meal]}
                               </span>
-                              <span className="truncate text-[15.5px] font-bold leading-snug">{combo.name}</span>
+                              <ComboLine parts={parts} className="min-w-0 text-[14.5px] font-bold leading-snug" />
                             </button>
                             <span className="shrink-0 text-right">
                               <span className="block text-[19px] font-bold leading-none tabular-nums">{fmt(combo.kcal)}</span>
@@ -7982,9 +8492,6 @@ function FridgeView({
                               </span>
                             </span>
                           </div>
-                          <p className="mt-1 text-[12.5px] leading-[1.55] tabular-nums" style={{ color: "#3a3a3c" }}>
-                            {[...items].sort((a, b) => comboSlotOrder(a) - comboSlotOrder(b)).map((i) => `${comboSlotLabel(i, meal)} ${recipeItemLabel(i)}`).join(" · ")}
-                          </p>
                           <div className="flex flex-wrap items-center gap-[6px] pb-3 pt-2">
                             {ready ? (
                               <span className="rounded-full px-[10px] py-[3px] text-[12px] font-semibold" style={{ background: "#e6f2e4", color: "#3f7a4a" }}>
@@ -7993,14 +8500,14 @@ function FridgeView({
                             ) : (
                               missing.map((item) => (
                                 <span key={item.name} className="rounded-full px-[10px] py-[3px] text-[12px] font-medium" style={{ background: "#fdf0dd", color: "#b26a1b" }}>
-                                  缺{recipeItemLabel(item).replace(/（[^）]*）/g, "")}
+                                  缺{partsText([itemDisplayPart(item)])}
                                 </span>
                               ))
                             )}
                             <span className="flex-1" />
                             <button
                               type="button"
-                              aria-label={`把${combo.name}加入今日${MEAL_LABEL[meal]}`}
+                              aria-label={`把${partsLabel}加入今日${MEAL_LABEL[meal]}`}
                               disabled={applyBusy}
                               onClick={() => onApplyCombo(combo.id)}
                               className="rounded-full bg-[var(--ink)] px-4 text-[13px] font-semibold text-white disabled:opacity-40"
@@ -8108,18 +8615,14 @@ function RecipeDetailSheet({
       <div className="group-card mt-[10px] px-4 py-1">
         {recipe.dishItems.map((item, i) => (
           <div key={`${item.name}-${i}`} className={`flex items-center justify-between py-[10px] ${i === recipe.dishItems.length - 1 && !recipe.staple ? "" : "hairline-b"}`}>
-            <span className="text-[15px]">{item.name.replace(/（去皮）|（无糖）|（干）|（熟）|（水浸）|（鲜）|（水发）/g, "")}</span>
-            <span className="text-[14px] tabular-nums" style={{ color: "var(--dim)" }}>
-              {item.name === "鸡蛋" && item.grams % 50 === 0 ? `${item.grams / 50}个` : `${item.grams}${/牛奶|豆浆/.test(item.name) ? "ml" : "g"}`}
-            </span>
+            <ComboLine parts={[itemDisplayPart(item)]} className="text-[15px] font-medium" />
           </div>
         ))}
         {recipe.staple && (
           <div className="flex items-center justify-between py-[10px]">
             <span className="text-[15px] font-semibold">
-              主食 · {recipe.staple.name.replace(/（干）|（熟）/g, "")}
+              主食 · <ComboLine parts={[itemDisplayPart(recipe.staple)]} />
             </span>
-            <span className="text-[14px] tabular-nums" style={{ color: "var(--dim)" }}>{recipe.staple.grams}g</span>
           </div>
         )}
       </div>
@@ -8492,8 +8995,8 @@ function SystemContentSheet({
     <Sheet title={`去除 / 恢复${label}`} leftLabel="关闭" dirty={false} onClose={onClose}>
       <p className="mt-[10px] text-[13.5px] leading-relaxed" style={{ color: "#6e6e73" }}>
         {isRecipes
-          ? "单道在食谱详情里删，这里可以全部去除。删了不会再回来，对应系统套餐一起删，也不再参与生成和冰箱推荐；你自己收藏/自建的套餐不动。想找回在下面恢复，食谱和对应套餐一起回来。已排进一周/今日的餐单不动，下次生成不再出现。"
-          : "单套在套餐卡「调整」里删，这里可以全部去除。删了不会再回来，也不再参与抽一顿和一周生成；你自建/收藏的套餐不动。想找回在下面恢复。已排进一周/今日的餐单不动，下次生成不再出现。"}
+          ? "单道在食谱详情里删，这里可以全部去除。删了不会再回来，对应系统套餐一起删，也不再参与生成和冰箱推荐；你自己收藏/自建的套餐不动。想找回在下面恢复，食谱和对应套餐一起回来。已排进一周/今日的会按剩下的套餐重新安排，没有可换的就空着。"
+          : "单套在套餐卡「调整」里删，这里可以全部去除。删了不会再回来，也不再参与抽一顿和一周生成；你自建/收藏的套餐不动。想找回在下面恢复。已排进一周/今日的会按剩下的套餐重新安排，没有可换的就空着。"}
       </p>
       <p className="mt-[12px] text-[13px] tabular-nums" style={{ color: "var(--dim)" }}>
         当前{label} {systemCount} {unit} · 已删 {removed.length} {unit}
@@ -9051,7 +9554,9 @@ function ComboList({
           // 实物图：对应食谱成品图优先；没有对应食谱的客户套餐
           // 按食物自动配图（comboImageSrc）。
           const image = comboImageSrc(combo, recipes);
-          const pairing = comboPairingLabel(combo, recipes);
+          // 菜+量一行（预览 qty3）：与今日/一周/抽一顿/冰箱逐字一致。
+          const parts = comboDisplayParts(combo, recipes);
+          const pairing = partsText(parts);
           return (
             <SwipeDeleteRow
               key={combo.id}
@@ -9070,23 +9575,23 @@ function ComboList({
             >
             <section
               className="bg-white"
-              style={{ borderRadius: 24, border: "1px solid rgba(0,0,0,0.05)", boxShadow: "0 8px 28px rgba(31,38,60,0.07)", contentVisibility: "auto", containIntrinsicSize: "auto 114px" }}
+              style={{ borderRadius: 24, border: "1px solid rgba(0,0,0,0.05)", boxShadow: "0 8px 28px rgba(31,38,60,0.07)", contentVisibility: "auto", containIntrinsicSize: "auto 102px" }}
               aria-label={`套餐 ${pairing}（${combo.name}）`}
             >
-              <div className="flex items-center gap-[14px] p-[14px]">
+              <div className="flex items-center gap-[12px] p-[14px]">
                 {image ? (
                   <img
                     src={image}
                     alt={`${pairing}成品图`}
                     loading="lazy"
                     className="shrink-0 object-cover"
-                    style={{ width: 86, height: 86, borderRadius: 18, background: "var(--group)" }}
+                    style={{ width: 72, height: 72, borderRadius: 16, background: "var(--group)" }}
                   />
                 ) : (
                   <span
                     aria-hidden
                     className="flex shrink-0 items-center justify-center"
-                    style={{ width: 86, height: 86, borderRadius: 18, background: "var(--group)", color: "var(--dim)" }}
+                    style={{ width: 72, height: 72, borderRadius: 16, background: "var(--group)", color: "var(--dim)" }}
                   >
                     <Icon name="cloche" size={40} strokeWidth={1.5} />
                   </span>
@@ -9114,10 +9619,10 @@ function ComboList({
                     type="button"
                     aria-label={`看搭配 ${pairing}（${combo.name}）`}
                     onClick={() => onOpenRecipe(combo)}
-                    className="mt-[6px] w-full text-left text-[17px] font-bold leading-[1.35] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden"
+                    className="mt-[6px] w-full text-left text-[15px] font-bold leading-[1.35]"
                     style={{ minHeight: 24, overflowWrap: "anywhere" }}
                   >
-                    {pairing}
+                    <ComboLine parts={parts} />
                   </button>
                   {unavailable && (
                     <p className="mt-[3px] text-[12px] font-medium leading-snug" style={{ color: "#b42318" }}>
@@ -9162,13 +9667,13 @@ function ComboList({
                           <CategoryTile category={item.category} name={item.name} size={34} />
                           <span className="min-w-0 flex-1" style={{ opacity: off ? 0.45 : 1 }}>
                             <span className="block truncate text-[14px] font-semibold leading-snug" style={{ textDecoration: item.state === "removed" ? "line-through" : "none" }}>
-                              {comboSlotLabel(item, meal)} · {item.name}
+                              {comboSlotLabel(item, meal)} · <ComboLine parts={[itemDisplayPart(item)]} />
                               {!off && !itemFood && <span className="ml-1.5 text-[11px] font-medium" style={{ color: "#b42318" }}>已不在食材库</span>}
                               {!off && itemFood && !itemFood.enabled && <span className="ml-1.5 text-[11px] font-medium" style={{ color: "#b42318" }}>未启用</span>}
                               {item.state === "unavailable" && <span className="ml-1.5 text-[11px] font-medium" style={{ color: "#6e6e73" }}>买不到</span>}
                             </span>
                             <span className="block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-                              {item.grams}g · {item.kcal} kcal · 蛋白 {item.protein}g
+                              {item.kcal} kcal · 蛋白 {item.protein}g
                             </span>
                           </span>
                           {off ? (
@@ -9221,7 +9726,7 @@ function ComboList({
                     })}
                   </ul>
                   <p className="mt-2.5 text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-                    {recipe ? `食谱 · ${recipe.name}` : combo.source} · 当前合计 {fmt(combo.kcal)} kcal · 蛋白 {combo.protein}g（估算，加入时按热量目标缩放，买菜清单自动合并克数）
+                    {recipe ? `食谱 · ${recipe.name}` : combo.source} · 当前合计 {fmt(combo.kcal)} kcal · 蛋白 {combo.protein}g（估算，加入时整套原样，买菜清单自动合并克数）
                   </p>
                   {(unavailable || missing.length > 0) && (
                     <p
@@ -9827,7 +10332,7 @@ function FoodDetailSheet({
                     style={{ minHeight: 52 }}
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-semibold leading-snug">{combo.name}</span>
+                      <ComboLine parts={comboDisplayParts(combo, recipes)} className="block text-[15px] font-semibold leading-snug" />
                       <span className="mt-[2px] block text-[12px]" style={{ color: "var(--dim)" }}>
                         {MEAL_LABEL[combo.mealType as MealType]} · {combo.items.length} 样食材
                       </span>
@@ -10066,11 +10571,13 @@ function ComboSheet({
     setItems((prev) =>
       prev.map((item, idx) => {
         if (idx !== index || !Number.isFinite(grams) || grams < 0) return item;
+        // 改了克数，原文的具体量（如1个）作废，按新克数显示。
+        const { qty: _oldQty, ...rest } = item;
         const food = foods.find((f) => f.id === item.foodId);
-        if (!food) return { ...item, grams };
+        if (!food) return { ...rest, grams };
         const ratio = grams / food.grams;
         return {
-          ...item,
+          ...rest,
           grams,
           kcal: Math.round(food.kcal * ratio),
           protein: Math.round(food.protein * ratio * 10) / 10,
@@ -10272,11 +10779,15 @@ function ComboSheet({
                       {checked && <Icon name="check" size={15} strokeWidth={2.2} />}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14.5px] font-semibold leading-snug">{draft.name}</span>
-                      <span className="mt-0.5 block truncate text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
-                        {draft.items.map((i) => `${i.name.replace(/（[^）]*）/g, "")}${i.grams}g`).join(" · ")}
-                        {draft.unmatched.length > 0 ? ` · 没匹配：${draft.unmatched.join("、")}` : ""}
-                      </span>
+                      <ComboLine
+                        parts={draft.items.map((i) => itemDisplayPart(i))}
+                        className="block text-[14.5px] font-semibold leading-snug"
+                      />
+                      {draft.unmatched.length > 0 && (
+                        <span className="mt-0.5 block truncate text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>
+                          没匹配：{draft.unmatched.join("、")}
+                        </span>
+                      )}
                     </span>
                     <span className="shrink-0 text-[13px] font-semibold tabular-nums">{kcal} kcal</span>
                   </button>
@@ -10314,7 +10825,7 @@ function ComboSheet({
                       <CategoryTile category={item.category} name={item.name} size={34} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[14px] font-semibold leading-snug">
-                          {item.name}
+                          <ComboLine parts={[itemDisplayPart(item)]} />
                           {item.foodId === null && <span className="ml-1.5 text-[11px] font-medium" style={{ color: "#b42318" }}>未匹配</span>}
                         </span>
                         <span className="block text-[12px] tabular-nums" style={{ color: "var(--dim)" }}>{item.kcal} kcal · 蛋白 {item.protein}g</span>
